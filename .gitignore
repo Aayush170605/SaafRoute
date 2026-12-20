@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.venv/
+node_modules/
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
+data/raw/
+project_checkpoints.txt
