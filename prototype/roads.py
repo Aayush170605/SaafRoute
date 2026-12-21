@@ -2,7 +2,6 @@
 import geopandas as gpd
 import numpy as np
 import osmnx as ox
-import pandas as pd
 import shapely
 
 from . import config

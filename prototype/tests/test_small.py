@@ -21,7 +21,7 @@ def little_map():
     rows = []
     for u, v, kind in (("A", "B", "major"), ("B", "C", "major"), ("A", "D", "residential"), ("D", "C", "residential")):
         for a, b in ((u, v), (v, u)):
-            rows.append({"u": a, "v": b, "road_type": kind, "length": 1100.0, "ends_at_signal": False,
+            rows.append({"u": a, "v": b, "road_type": kind, "length": 1100.0, "ends_at_signal": False, "name": kind, "oneway": False,
                          "beside_major": False, "crash_risk": 1.0 if kind == "major" else 0.1,
                          "geometry": LineString([(where.x[a], where.y[a]), (where.x[b], where.y[b])])})
     # A second, longer road from A to B. The search must not pick it.

@@ -1,0 +1,13 @@
+# Keep keys, raw data and big folders out of every image.
+.env
+.env.*
+.git
+.venv
+.claude
+data
+**/node_modules
+**/dist
+**/__pycache__
+notebooks
+project_checkpoints.txt
+CLAUDE.md

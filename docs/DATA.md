@@ -81,6 +81,26 @@ Four usable drives on Bellary Road so far, between 4.8 and 27 km/h. That is too 
 aren't used yet. The server is run by volunteers and limits downloads, so `.venv/bin/python -m prototype.gps`
 takes a few pages at a time and waits when asked.
 
+## Road costs
+
+`services/environment` makes a new numbered set of costs every hour, for three traffic states. Each set records where its
+numbers came from.
+
+| Cost | Real part | Estimated part |
+|---|---|---|
+| Minutes | Length, type and signals (OpenStreetMap), city average speed (TomTom) | Speed on each road |
+| PM2.5 | Hebbal reading (OpenAQ) | Difference between roads, from CSTEP's factors |
+| Crashes | Police reports, 2016 to 2023 | Correction for crashes with no location |
+| Noisy minutes | A few measured sites | Which road types are noisy |
+
+We refuse air readings that are missing, zero, negative or above 500, and call one old after 3 hours. The Hebbal reading
+changes the PM2.5 of every road by the same share, so it changes the amount shown but never which route is cleaner.
+
+## Black spots
+
+The traffic police list has not arrived, so we find our own: places with 5 or more serious crashes within 250 m in 3 years,
+from the police reports. There are 8. Yelahanka and Hebbal record few locations, so some real ones are missing.
+
 ## Noise
 
 Hebbal Junction measured 84.5 dB(A) by day and three residential sites 53 to 64. So major roads count as

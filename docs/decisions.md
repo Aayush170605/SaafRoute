@@ -122,3 +122,26 @@ A stop on the one-way service road beside Bellary Road made Google drive past an
 the middle of an ordinary two-way road, at about 1/4, 1/2 and 3/4 of the way. On the trip where this was
 found, Google's distance fell from 11.5 to 11.0 km (ours is 10.2 km). Google still picks some different
 roads between stops, which a link can't prevent.
+
+## D12. Costs are made in one place and only read in another
+Python makes the road costs and Go only reads them, as one compact file in a numbered version. So a formula lives in one
+place, and the routing service can start and answer while everything else is down. It looks in Redis first, then in a file.
+A new version is loaded fully before it replaces the old one, so no request ever sees half of each.
+
+## D13. What A* uses as its estimate
+The straight-line distance to the end, times the lowest minutes per metre of any road, times the weight of time. It is zero
+for air, crashes and noise. It can never be more than the true cost, which is why A* still finds the best route. A test
+doubles the estimate on purpose and shows that the routes then get worse.
+
+## D14. A route's name must be true
+The search leaning towards clean air can return a route that is only quieter. It is then named after what it improves most,
+and "Cleaner air" needs at least 5% less fumes or PM2.5. A route is suggested only if it wins on more things than it loses.
+
+## D15. A different PostGIS image
+The official `postgis/postgis` image has no version for Apple chips. We use `imresamu/postgis`, which has both.
+
+## D16. Docker is optional on a laptop
+`./start.sh` uses PostgreSQL and Redis if Docker is open, and files if not. The history of readings and cost versions is only
+kept with PostgreSQL. Database tests run in CI and are skipped on a laptop when PostgreSQL isn't running.
+Tests that need the downloaded map or police data are skipped in CI, because the police file can't be shared (D7). The
+1,000 trip check does run in CI, on a copy of the OpenStreetMap roads in `services/routing/testmap`.

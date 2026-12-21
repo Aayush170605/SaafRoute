@@ -144,7 +144,7 @@ def forecast_check(edges, crashes, mapped_share, train_until=2021):
 
 
 if __name__ == "__main__":
-    from . import build                  # here and not at the top, because build uses this file
+    from . import build  # here and not at the top, because build uses this file
     roads_table = gpd.read_parquet(build.ROADS)
     reports = load()
     west, south, east, north = config.BOX
