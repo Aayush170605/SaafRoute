@@ -8,3 +8,8 @@ __pycache__/
 .DS_Store
 data/raw/
 project_checkpoints.txt
+
+# Claude Code notes, local only
+CLAUDE.md
+CLAUDE.local.md
+.claude/

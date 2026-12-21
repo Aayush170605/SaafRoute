@@ -1,0 +1,87 @@
+# Data sources
+
+What each source is, what is wrong with it, and what we do about it.
+Nothing in `data/raw/` is in Git. `./start.sh` rebuilds what the map needs, and the notebooks rebuild the rest.
+
+| Data | Source | Licence or credit | Used for |
+|---|---|---|---|
+| Roads | OpenStreetMap, downloaded with OSMnx on 21 Dec 2026 | ODbL. "(c) OpenStreetMap contributors" | Routes, road types, traffic signals |
+| Live air | OpenAQ API v3, station 6984 (Hebbal, KSPCB) | Credit OpenAQ, CPCB and KSPCB | Current PM2.5 |
+| Air history | [Vonter/india-cpcb-aqi](https://github.com/Vonter/india-cpcb-aqi), hourly file, release of 18 Dec 2026 | ODbL. Credit CPCB | Hourly patterns, forecast training |
+| Air by road type | [CSTEP and ILK Labs mobile survey](https://cstep.in/wp-content/uploads/2025/07/CSTEP_RR_mobile_monitoring_final.pdf), May 2019 to March 2020 | Credit CSTEP and ILK Labs | PM2.5, soot and ultrafine particle factors |
+| Crashes | Karnataka State Police reports, 2016 to 2023, from [this copy](https://github.com/bhavitha-jayaprakash/Geospatial-Machine-Learning-Model-for-Karnataka-Road-Accident-Severity-2016-2023) | **Licence unclear.** Keep the raw file local and publish only totals | Crash risk on each road |
+| Average speed | [TomTom Traffic Index 2025](https://www.tomtom.com/traffic-index/city/bengaluru), whole city | Credit TomTom | Setting "usual" and "jammed" speeds |
+| Noise | [Hebbal Junction, 2026](https://www.ijfmr.com/papers/2026/4/85964.pdf) and [three residential sites](https://czasopisma.pan.pl//Content/123483/PDF/aoa.2022.141644.pdf) | Credit the authors | Which road types count as noisy |
+| GPS drives | Public tracks on OpenStreetMap | Credit OpenStreetMap contributors | Real speeds, still collecting |
+| Place names | OpenStreetMap, 21 Dec 2026 | ODbL, same credit as roads | Search box |
+
+Sources we tested and rejected are in `decisions.md`, D7.
+
+**Requested on 20 Dec 2026, no reply yet:** PM2.5 by road segment (CSTEP) and the list of 102
+blackspots (Bengaluru Traffic Police). Until then we use the published averages and the police crash reports.
+
+## The clock problem in the air archive
+
+The archive labels its times as UTC. **They are already India time.** Adding 5 h 30 min would move
+every reading to the wrong part of the day: the evening rush would look like the middle of the night.
+
+Two separate tests in `notebooks/02_air_data.ipynb` agree:
+
+1. **Temperature.** Hebbal is hottest at 2 pm using the times exactly as written. If they were really
+   UTC, the peak would show up at about 9 am.
+2. **OpenAQ.** The same station's PM2.5 lines up best with no shift at all: correlation 0.91 over
+   195 hours, against 0.78 one hour earlier and 0.44 one hour later.
+
+![Temperature by hour](images/temperature_by_hour.png)
+
+**Rule: remove the UTC label and keep the clock time. Never convert.**
+
+## Hebbal's temperature sensor is stuck
+
+It has read about 19.9 °C, day and night, since about 20 June 2026, and still does on OpenAQ today.
+PM2.5, humidity and wind from the same station still move normally.
+
+- The temperature test above uses only days when the sensor was moving.
+- The forecast (CP-27) can't use Hebbal's temperature. Its whole test period, June 2026 onwards, is
+  affected. Hombegowda Nagar, Bapuji Nagar and Jayanagar have the best temperature records for that period.
+
+## PM2.5 at Hebbal
+
+- 91.4% of hours from January 2024 to 16 December 2026 are usable. We reject values that are
+  missing (2,237), zero or negative (1), or above 500 (2).
+- The average is 25 ug/m3 at 5 pm and 35 at 8 pm. The plan expected about 28 and 40. The pattern is
+  the same but the level is lower, mostly because 2025 was a cleaner year (21 and 30).
+
+![PM2.5 by hour](images/pm25_by_hour.png)
+
+## Roads
+
+- The download has 62,096 points. After simplifying and keeping the largest connected part: 32,352
+  junctions and 79,440 one-way segments.
+- **Service roads.** Bellary Road has service roads beside it that OpenStreetMap tags as smaller
+  roads. The air there is highway air, whatever the tag says. See D4 in `decisions.md`.
+- Only 3% of segments have a speed limit, so speeds are estimates (`decisions.md`, D8).
+- Turn restrictions are not used yet, so some routes may include a turn that isn't allowed.
+- Only 129 signals are mapped. Some real ones are probably missing.
+
+## Police crash reports
+
+- 301,761 reports for the whole state. 1,539 have coordinates in our area. 997 are road crashes with an
+  injury and a believable point, and 840 of those are within 50 m of a road we have.
+- **They are real.** Yearly counts per station match the official totals: Hebbal 2019 has 141 in both,
+  Jalahalli 2018 has 174 in both, Yelahanka 2018 has 220 against 221. 2023 is slightly short (Hebbal 135 of 144).
+- **Some stations rarely record coordinates.** Only 6% of Yelahanka's injury crashes can be placed on a map
+  and 12% of Hebbal's, against 74% for Yeshwanthapura. Without a correction, Yelahanka would look safe.
+- **Some points are placeholders.** One exact point is reused for crashes on many different roads, up to 30
+  times. We drop these.
+
+## GPS drives
+
+Four usable drives on Bellary Road so far, between 4.8 and 27 km/h. That is too few to set speeds, so they
+aren't used yet. The server is run by volunteers and limits downloads, so `.venv/bin/python -m prototype.gps`
+takes a few pages at a time and waits when asked.
+
+## Noise
+
+Hebbal Junction measured 84.5 dB(A) by day and three residential sites 53 to 64. So major roads count as
+noisy (70 or more) and residential roads don't. No arterial road was measured, so counting them as noisy is our guess.
