@@ -7,9 +7,7 @@ import hashlib
 import numpy as np
 import shapely
 
-from prototype import build, config
-
-from . import pack
+from . import build, config, pack
 
 FILE = config.RAW / "roadmap.bin"
 KINDS = {"major": 0, "arterial": 1, "residential": 2}

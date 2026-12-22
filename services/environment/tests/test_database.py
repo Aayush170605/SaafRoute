@@ -7,9 +7,10 @@ import os
 import psycopg
 import pytest
 
-from prototype.tests.test_small import little_map
 from services.environment import costs, export_map, pack, store
-from services.environment.tests.test_environment import SPEEDS
+
+from .little_map import little_map
+from .test_environment import SPEEDS
 
 URL = os.environ.get("TEST_DATABASE_URL", "postgresql://environment:local-only@127.0.0.1:5433/saafroute")
 

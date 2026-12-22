@@ -99,7 +99,7 @@ average of 16.6 km/h, so "usual" traffic scales them down to 20.8, 14.9 and 10.7
 Next step: recorded trips (CP-28), and more GPS pages from `.venv/bin/python -m prototype.gps`.
 
 ## D9. Crash risk
-Method, in `prototype/crashes.py`: injury crashes on roads only, placeholder points dropped, each crash
+Method, in `services/environment/crashes.py`: injury crashes on roads only, placeholder points dropped, each crash
 moved to a road within 50 m, then crashes per km for each road type, corrected for how many crashes each
 station puts on the map, then adjusted for the local count.
 
@@ -145,3 +145,67 @@ The official `postgis/postgis` image has no version for Apple chips. We use `imr
 kept with PostgreSQL. Database tests run in CI and are skipped on a laptop when PostgreSQL isn't running.
 Tests that need the downloaded map or police data are skipped in CI, because the police file can't be shared (D7). The
 1,000 trip check does run in CI, on a copy of the OpenStreetMap roads in `services/routing/testmap`.
+
+## D17. Scoring uses PM2.5 for "clean air", not fumes
+Fumes differ much more between roads, so they would win far more often. But they rest on one survey, and D10 says the two
+are never merged. So the score uses PM2.5, and the page shows both. If the two PM2.5 factors disagree, the score counts
+no difference.
+
+## D18. "No clear difference" picks the quicker route
+If several routes score within 0.05 of the best, we name two of them and recommend the quickest. Extra minutes are certain.
+A tiny gain in an estimate isn't.
+
+## D19. You can plan a trip without an account
+Guests get the usual priorities (time first, up to 30% longer). Saving priorities, reporting and email need an account. A bad
+or old token is always refused, and never treated as a guest.
+
+## D20. Only the gateway checks tokens
+It checks the signature, issuer, audience, end time and kind of token. Then it removes the token and tells the inside
+services who is asking, in a header. So those services must never be reachable from outside: on a laptop they listen on
+127.0.0.1 only, and in Kubernetes a network rule will block everyone but the gateway (CP-19).
+
+## D21. If something stops
+| Stops | What still works |
+|---|---|
+| Keycloak | People who are signed in stay signed in until their token ends (5 minutes). Guests are not affected |
+| Redis | Limits are counted inside the gateway. Email and reports are refused, because we can't count them safely |
+| PostgreSQL | Routes work with the usual priorities, and the page says so |
+| Environment service | Routes work. Place search, problems and the best time don't |
+
+## D22. Best time to leave uses averages
+Average PM2.5 at Hebbal for each month and hour, times how long a trip usually takes at that hour. The hours of quiet and
+jammed traffic are our guess, and they matter a lot here. It never suggests leaving between 11 pm and 5 am. The forecast
+(CP-27) will replace the averages.
+
+## D23. Emailing a route can't be used for spam
+The request holds only the start, end and stops. The server finds the route again and stops if it isn't one of ours. The
+address comes from the token and must be confirmed (but see D25). At most 5 an hour. Trips and addresses are never logged.
+
+## D24. Reports become public only after a reviewer approves
+Everyone sees the kind, road and end time. Only reviewers see the note, and nobody sees who sent it. Approvals end within
+24 hours. Routes don't avoid these problems yet. That comes with the incident agent (Phase 5).
+
+## D25. No "confirm your email" step until real email works
+At first everyone who signed up had to open a link in an email. But without a mail account in `.env`, that email only
+reaches the test inbox on the laptop, so a new person was stuck (found by Aayush, 21 Dec 2026). Now:
+
+| | No mail account in `.env` | Mail account in `.env` |
+|---|---|---|
+| Sign up | Email and password, and you are in | You must also open the link we email you |
+| "Forgot password" | Hidden | Shown |
+| "Email it to me" | Goes to the test inbox, and the page says so | Goes to you, only if your address is confirmed |
+
+This is safe because without a mail account no message can reach anyone. When real email is switched on, people who never
+confirmed are asked at their next sign-in. Passwords are checked by Keycloak, which keeps them hashed in PostgreSQL.
+
+**Second fix, 22 Dec 2026.** Switching the step off wasn't enough for people who had already signed up. While it is on,
+Keycloak saves the password only after the link is opened. So those accounts had no password, and signing up again said
+the address was taken. Without a mail account, `setup.py` now removes accounts that never got a password or a Google
+sign-in, so the person can sign up again. Nothing is lost: nobody could ever sign in to them.
+
+## D26. Any password is allowed, even "123"
+Keycloak asked for at least 10 characters. Aayush wanted no rule, so people can try the app quickly (22 Dec 2026).
+
+This is fine while everything runs on one laptop, because sign-in can't be reached from outside it. A short password is
+easy to guess, so the rule should come back before a public server (CP-29). It is one line in `deploy/keycloak/setup.py`.
+Still on: passwords are stored hashed, and many wrong guesses in a row lock the account for a while.

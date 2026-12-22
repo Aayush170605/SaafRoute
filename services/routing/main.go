@@ -49,7 +49,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	api, ready := grpc.NewServer(), health.NewServer()
+	api, ready := grpc.NewServer(grpc.UnaryInterceptor(writeLog)), health.NewServer()
 	ready.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 	healthpb.RegisterHealthServer(api, ready)
 	finder, store := &routes.Finder{}, &costs.Store{}

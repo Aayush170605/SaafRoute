@@ -7,8 +7,9 @@ import pandas as pd
 import pytest
 from shapely.geometry import LineString
 
-from prototype.tests.test_small import little_map
 from services.environment import blackspots, costs, export_map, pack, store, worker
+
+from .little_map import little_map
 
 SPEEDS = {"quiet": {"major": 50, "arterial": 35, "residential": 25}, "usual": {"major": 21, "arterial": 15, "residential": 11},
           "jammed": {"major": 14, "arterial": 14, "residential": 14}}

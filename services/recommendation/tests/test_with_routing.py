@@ -7,7 +7,9 @@ import time
 
 import pytest
 
-from prototype import build, config, trips
+from prototype import trips
+from services.environment import build, config
+from services.environment.roadmap import random_trips
 
 GO = shutil.which("go") or "/opt/homebrew/bin/go"
 READY = (config.RAW / "costs.bin").exists() and (config.RAW / "roadmap.bin").exists() and os.path.exists(GO)
@@ -28,7 +30,7 @@ def web(tmp_path_factory):
     try:
         with TestClient(app) as client:
             for _ in range(100):
-                if client.get("/api/ready").status_code == 200:
+                if client.get("/ready").status_code == 200:
                     break
                 time.sleep(0.1)
             yield client
@@ -46,10 +48,10 @@ def test_go_gives_the_same_fastest_routes_as_phase_1(web):
     road_map, speeds, _ = build.load()
     for traffic in ("quiet", "usual", "jammed"):
         costs = road_map.costs(speeds[traffic])
-        for a, b in trips.random_trips(road_map, count=20, seed=8):
+        for a, b in random_trips(road_map, count=20, seed=8):
             ours = road_map.totals(road_map.cheapest(a, b, costs["minutes"]), costs)
             ends = [road_map.edges.geometry.iloc[int((road_map.start == j).argmax())].coords[0] for j in (a, b)]
-            reply = web.post("/api/routes", json={"start": place(ends[0][::-1]), "end": place(ends[1][::-1]), "traffic": traffic, "limit": 0.3})
+            reply = web.post("/routes", json={"start": place(ends[0][::-1]), "end": place(ends[1][::-1]), "traffic": traffic})
             fastest = reply.json()["routes"][0]
             assert fastest["minutes"] == pytest.approx(ours["minutes"], abs=0.06)
             assert fastest["km"] == pytest.approx(ours["km"], abs=0.06)
@@ -57,8 +59,8 @@ def test_go_gives_the_same_fastest_routes_as_phase_1(web):
 
 def test_a_normal_trip(web):
     trip = {"start": place(trips.PLACES["Yelahanka"]), "end": place(trips.PLACES["Manyata Tech Park"]), "traffic": "usual"}
-    answer = web.post("/api/routes", json=trip).json()
-    assert 2 <= len(answer["routes"]) <= 5 and 0 <= answer["suggested"] < len(answer["routes"])
+    answer = web.post("/routes", json=trip).json()
+    assert 2 <= len(answer["routes"]) <= 5 and 0 <= answer["recommended"] < len(answer["routes"])
     assert len({r["label"] for r in answer["routes"]}) == len(answer["routes"])
     assert answer["data"]["costs_version"] > 0 and isinstance(answer["data"]["old"], bool)
     for r in answer["routes"][1:]:
@@ -73,5 +75,5 @@ def test_a_normal_trip(web):
     ({}, 422, "start"),
 ])
 def test_bad_requests(web, body, status, words):
-    reply = web.post("/api/routes", json=body)
+    reply = web.post("/routes", json=body)
     assert reply.status_code == status and words in reply.text

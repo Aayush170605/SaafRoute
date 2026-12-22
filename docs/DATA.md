@@ -105,3 +105,14 @@ from the police reports. There are 8. Yelahanka and Hebbal record few locations,
 
 Hebbal Junction measured 84.5 dB(A) by day and three residential sites 53 to 64. So major roads count as
 noisy (70 or more) and residential roads don't. No arterial road was measured, so counting them as noisy is our guess.
+
+## Usual air by month and hour
+
+`services/environment/usual_pm25.json` holds 288 averages (12 months, 24 hours) of Hebbal's PM2.5 from January 2024 to
+December 2026, made from the air archive above. Each comes from 63 to 93 readings. December is about 56 ug/m3 at 8 am and
+28 at 2 to 3 pm. It is a derived database under the ODbL, credit CPCB.
+
+## What we keep about people
+
+Keycloak keeps the email address and password. The recommendation service keeps your priorities, under a number that
+isn't your name. The environment service keeps the problems you report, with that number. Trips are not kept.

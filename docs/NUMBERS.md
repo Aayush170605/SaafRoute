@@ -10,7 +10,7 @@ If a number isn't here, it doesn't go on the resume. Run commands from the repo 
 - **L** = `NO_DOCKER=1 ./start.sh load`
 - **B** = `go test -run xxx -bench . ./services/routing/...`
 - **V** = `go test -v ./services/routing/search`
-- **C** = `.venv/bin/python -m prototype.crashes`
+- **C** = `.venv/bin/python -m services.environment.crashes`
 - **G** = `.venv/bin/python -m prototype.gps`
 
 All times and all changes in air, crashes and noise below are **estimates**. Speeds haven't been checked on
@@ -135,3 +135,29 @@ of the app and a browser were running on the same laptop. So measure with nothin
 |---|---|
 | Trips between the plan's five places with a clearly different route: quiet, usual, jammed | 13, 13 and 18 of 20 |
 | Places with 5 or more serious crashes within 250 m in 3 years (`services/environment/blackspots.py`) | 8, four on Bellary Road |
+
+## Phase 3, 21 December 2026
+- Gate: `.venv/bin/python -m pytest tests/e2e`, with `./start.sh` and Docker running: 8 of 8 passed (22 Dec 2026). Two people with
+  different priorities got different routes for the same trip, Yelahanka to Manyata.
+- **N3** = `.venv/bin/jupyter nbconvert --to notebook --execute --inplace notebooks/03_scoring.ipynb`
+
+### Recommendations (N3): 100 random trips, all 24 rankings, usual traffic
+| What | Value |
+|---|---|
+| The recommended route is the fastest one | 38% |
+| "No clear difference" | 38% |
+| Trips where different priorities can give different routes | 76% |
+
+### If our start values are a little wrong (N3)
+| Changed | Recommendations that change |
+|---|---|
+| Weight of the first priority, 0.45 or 0.60 instead of 0.52 | 5%, 7% |
+| Fully happy with 0% or 10% extra time instead of 5% | 9%, 10% |
+| Unhappy at 25% or 40% more instead of 30% | 2%, 3% |
+| Fully happy with 20% or 40% less instead of 30% | 9%, 9% |
+| "Close" means within 0.03 or 0.08 instead of 0.05 | 7%, 10% |
+
+So no single number decides much. The last one matters most for how often we say "no clear difference": 25% to 54%.
+
+### Trip time compared with usual traffic
+Same 40 trips as the "usual" speeds: quiet 0.43, jammed 1.21. Used only for the best time to leave.

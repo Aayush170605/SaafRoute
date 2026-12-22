@@ -1,7 +1,7 @@
 """Build everything the map needs: roads, crash risk and speeds.
 
-    python -m prototype.build            build only what is missing
-    python -m prototype.build --fresh    build again from the raw downloads
+    python -m services.environment.build            build only what is missing
+    python -m services.environment.build --fresh    build again from the raw downloads
 """
 import json
 import sys
@@ -11,8 +11,7 @@ import geopandas as gpd
 import pandas as pd
 
 from . import config, crashes, places, roads
-from .routes import RoadMap
-from .trips import random_trips
+from .roadmap import RoadMap, random_trips
 
 ROADS, JUNCTIONS = config.RAW / "road_costs.parquet", config.RAW / "road_junctions.parquet"
 FACTS = config.RAW / "build_facts.json"

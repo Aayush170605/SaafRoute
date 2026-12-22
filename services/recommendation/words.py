@@ -1,28 +1,43 @@
 """Turns numbers into sentences and links. No sentence may state a number that isn't in the comparison."""
 CLEAR = 0.05            # differences under 5% are not worth mentioning
-WORDS = {"fumes": "exhaust fumes", "crashes": "recorded crashes", "noise": "time on noisy roads", "pm25": "PM2.5"}
+WORDS = {"pm25": "PM2.5", "fumes": "exhaust fumes", "crashes": "recorded crashes", "noise": "time on noisy roads"}
+MEASURED_BY = {"air": ("pm25", "fumes"), "safety": ("crashes",), "noise": ("noise",), "time": ()}
+MAIN = {"air": "pm25", "safety": "crashes", "noise": "noise"}       # the number that scoring uses
+CARE = {"time": "travel time", "air": "clean air", "safety": "crash risk", "noise": "noise"}
 
 
-def reason(change, extra_minutes):
+def reason(change, extra_minutes, ranking=("air", "safety", "noise", "time")):
+    """How a route differs from the fastest one. What matters most to this person comes first."""
+    order = [f for priority in ranking for f in MEASURED_BY[priority]]
     minutes = round(extra_minutes)
     text = "About the same time as the fastest" if minutes < 1 else f"{minutes} min longer than the fastest"
-    better = [f"{-change[f]:.0%} {'fewer' if f == 'crashes' else 'less'} {word}" for f, word in WORDS.items() if change[f] <= -CLEAR]
-    worse = [f"{change[f]:.0%} more {word}" for f, word in WORDS.items() if change[f] >= CLEAR]
+    better = [f"{-change[f]:.0%} {'fewer' if f == 'crashes' else 'less'} {WORDS[f]}" for f in order if change[f] <= -CLEAR]
+    worse = [f"{change[f]:.0%} more {WORDS[f]}" for f in order if change[f] >= CLEAR]
     if better:
-        text += ", with about " + (" and ".join([", ".join(better[:-1]), better[-1]]) if len(better) > 1 else better[0])
+        text += ", with about " + (" and ".join([", ".join(better[:-1]), better[-1]]) if len(better) > 1 else better[0]) + " (estimated)"
     return text + "." + (f" But {' and '.join(worse)}." if worse else "")
 
 
-def suggest(changes):
-    """Position of the route to suggest. 0 is the fastest, and changes[0] belongs to route 1.
-
-    It must be a genuinely different route that is better on more things than it is worse on.
-    Personal scoring replaces this in Phase 3.
-    """
-    def lead(change):
-        return sum(change[f] <= -CLEAR for f in WORDS) - sum(change[f] >= CLEAR for f in WORDS)
-    good = [i for i, change in enumerate(changes) if change["different"] and lead(change) > 0]
-    return min(good, key=lambda i: (-lead(changes[i]), changes[i]["time"])) + 1 if good else 0
+def summary(labels, changes, choice, ranking, limit, personal=True):
+    """One sentence that says why this route is recommended. `personal` is False if the person never set priorities."""
+    if len(labels) == 1:
+        return f"No other route within {'your' if personal else 'the'} {limit:.0%} limit is clearly better on anything."
+    if not choice.clear:
+        return (f"No clear difference between \u201c{labels[choice.route]}\u201d and \u201c{labels[choice.rival]}\u201d, "
+                "so this is the quicker one.")
+    if not personal:
+        gains = [CARE[p] for p in ranking if p != "time" and choice.route and changes[choice.route][MAIN[p]] <= -CLEAR]
+        return f"Only a little slower, and better on {' and '.join(gains[:2])}." if gains else "The others don't gain enough to make up for the extra time."
+    if choice.route == 0:
+        return "The fastest route suits you best, because you put a short time first." if ranking[0] == "time" else \
+            f"The fastest route suits you best. The others don't gain enough on {CARE[ranking[0]]} to make up for the extra time."
+    # Name the highest priority this route really improves. That isn't always the first one: with time first, a
+    # route that takes a minute longer can still win on clean air.
+    change = changes[choice.route]
+    for place, priority in zip(("first", "second", "third", "last"), ranking):
+        if priority != "time" and change[MAIN[priority]] <= -CLEAR:
+            return f"Suits you best. It does better on {CARE[priority]}, which you ranked {place}."
+    return "Suits you best when everything is counted together."
 
 
 def google_link(start, end, stops):

@@ -16,6 +16,7 @@ def connect(url):
 
 def create_tables(db):
     with db.transaction():
+        db.execute("SELECT pg_advisory_xact_lock(7000)")        # the worker and the API may start together
         db.execute(SCHEMA.read_text())
 
 
@@ -41,6 +42,16 @@ def save_roads(db, map_id, edges, crash_risk, noisy, spots):
             db.execute("""INSERT INTO noise_levels VALUES (%s, %s, %s)
                           ON CONFLICT (kind) DO UPDATE SET noisy = excluded.noisy, source = excluded.source""", (kind, loud, source))
     return True
+
+
+def save_places(db, found):
+    """Replace the list. It is small, and this way renamed or removed places disappear."""
+    with db.transaction():
+        db.execute("SELECT pg_advisory_xact_lock(7002)")
+        db.execute("DELETE FROM places")
+        with db.cursor().copy("COPY places (name, kind, place) FROM STDIN") as copy:
+            for p in found:
+                copy.write_row((p["name"], p["kind"], f"SRID=4326;POINT({p['lon']} {p['lat']})"))
 
 
 def save_reading(db, station, reading):

@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from . import config
+from services.environment import config
 
 FOLDER = config.RAW / "osm_gps"
 URL = "https://api.openstreetmap.org/api/0.6/trackpoints"

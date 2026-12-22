@@ -7,7 +7,11 @@ from concurrent.futures import ProcessPoolExecutor
 
 import pandas as pd
 
-from . import build, config, trips
+from services.environment import build, config
+from services.environment.roadmap import random_trips
+
+from . import trips
+from .routes import CLEAR_GAIN, compare, options
 
 PASS_SHARE = 0.60
 CHECKS = ("pm25", "fumes", "crashes", "noise")
@@ -15,15 +19,15 @@ CHECKS = ("pm25", "fumes", "crashes", "noise")
 
 def judge(road_map, name, start, end, costs):
     """Test one trip. Keeps the qualifying route that is better on the most things."""
-    found = road_map.options(start, end, costs)
-    others = [(r, road_map.compare(found[0], r)) for r in found[1:]]
+    found = options(road_map, start, end, costs)
+    others = [(r, compare(road_map, found[0], r)) for r in found[1:]]
     good = [(r, c) for r, c in others if c["qualifies"]]
     row = {"trip": name, "minutes": found[0].totals["minutes"], "km": found[0].totals["km"],
            "different": any(c["different"] for _, c in others), "qualifies": bool(good)}
     for factor in CHECKS:       # could *any* genuinely different route win on this factor?
         row[f"can_win_{factor}"] = any(factor in c["better"] for _, c in good)
     # Extra information, not part of the rule: a route that wins on something and loses on nothing.
-    row["no_downside"] = any(all(c[f] < config.CLEAR_GAIN for f in CHECKS) for _, c in good)
+    row["no_downside"] = any(all(c[f] < CLEAR_GAIN for f in CHECKS) for _, c in good)
     if good:
         route, best = min(good, key=lambda rc: (-len(rc[1]["better"]), rc[1]["extra_time"]))
         row.update(route=route.label, **{f: best[f] for f in ("extra_time", "shared", "beside", *CHECKS)})
@@ -37,7 +41,7 @@ def run_state(traffic):
     groups = {
         "named": snap(trips.named_trips()),
         "first five": snap(trips.first_trips()),
-        "random": [(f"random {i + 1}", a, b) for i, (a, b) in enumerate(trips.random_trips(road_map))],
+        "random": [(f"random {i + 1}", a, b) for i, (a, b) in enumerate(random_trips(road_map))],
     }
     costs = road_map.costs(speeds[traffic])
     return [{"traffic": traffic, "group": group, **judge(road_map, n, a, b, costs)}

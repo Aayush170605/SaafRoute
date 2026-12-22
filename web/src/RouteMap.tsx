@@ -1,16 +1,17 @@
 import { useEffect, useRef } from "react";
-import { type GeoJSONSource, LngLatBounds, Map, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
+import { type GeoJSONSource, LngLatBounds, Map, Marker, NavigationControl, Popup, setWorkerUrl } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { Position, Route } from "./api";
+import type { Incident, Position, Route } from "./api";
 import { colorOf } from "./colors";
+import { clock, PROBLEM_NAMES } from "./text";
 
 setWorkerUrl(workerUrl); // MapLibre draws in a background worker, which the bundler puts in its own file
 
-type Props = { routes: Route[]; chosen: number; start: Position | null; end: Position | null; onPick: (p: Position) => void };
+type Props = { routes: Route[]; chosen: number; start: Position | null; end: Position | null; problems: Incident[]; problemAt: Position | null; onPick: (p: Position) => void };
 
 // React decides what to show. This component keeps the MapLibre map in step with it.
-export function RouteMap({ routes, chosen, start, end, onPick }: Props) {
+export function RouteMap({ routes, chosen, start, end, problems, problemAt, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<Map | null>(null);
   const pick = useRef(onPick);
@@ -61,6 +62,17 @@ export function RouteMap({ routes, chosen, start, end, onPick }: Props) {
 
   usePin(map, start, "#191919");
   usePin(map, end, "#257de0");
+  usePin(map, problemAt, "#c0282d");
+
+  useEffect(() => {
+    const pins = problems.map((p) => {
+      const sign = document.createElement("div");
+      sign.className = "sign"; sign.textContent = "!"; sign.setAttribute("aria-label", `${PROBLEM_NAMES[p.kind]}, ${p.road_name}`);
+      const words = new Popup({ offset: 14 }).setText(`${PROBLEM_NAMES[p.kind]}, ${p.road_name}, until ${clock(p.ends_at!)}`); // setText, so it can't be code
+      return new Marker({ element: sign }).setLngLat([p.lon, p.lat]).setPopup(words).addTo(map.current!);
+    });
+    return () => pins.forEach((p) => p.remove());
+  }, [problems]);
   return <div ref={box} className="map" role="application" aria-label="Map of routes" />;
 }
 

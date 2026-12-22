@@ -1,0 +1,18 @@
+# Packages for the environment service. Python 3.12.
+
+# roads, crashes and places
+osmnx==2.2.0
+geopandas==1.2.1
+scipy==1.18.1
+pandas==3.1.2
+pyarrow==26.0.1
+
+# reading .env and calling OpenAQ
+python-dotenv==1.2.4
+requests==2.34.2
+
+# web API, database and cache
+fastapi==0.168.3
+uvicorn==0.58.0
+psycopg[binary,pool]==3.3.10
+redis==8.2.1

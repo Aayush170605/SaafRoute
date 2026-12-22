@@ -50,3 +50,27 @@ CREATE TABLE IF NOT EXISTS cost_versions (
     pm25_measured_at timestamptz,           -- empty if there was never a real reading
     sources jsonb NOT NULL                  -- where each of the costs came from
 );
+
+CREATE TABLE IF NOT EXISTS places (
+    id    integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name  text NOT NULL,
+    kind  text NOT NULL,
+    place geometry(Point, 4326) NOT NULL
+);
+
+-- Problems people report. Only approved ones are shown to others, and never with who reported them.
+CREATE TABLE IF NOT EXISTS incidents (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    status      text NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'approved', 'rejected')),
+    kind        text NOT NULL CHECK (kind IN ('closed', 'flooded', 'roadwork', 'crash', 'slow')),
+    note        text NOT NULL DEFAULT '' CHECK (length(note) <= 200),   -- only reviewers see this
+    road_name   text NOT NULL,
+    place       geometry(Point, 4326) NOT NULL,
+    reported_by text NOT NULL,              -- the user id from the token
+    reported_at timestamptz NOT NULL DEFAULT now(),
+    decided_by  text,
+    decided_at  timestamptz,
+    ends_at     timestamptz,
+    CHECK (status <> 'approved' OR (decided_by IS NOT NULL AND ends_at <= decided_at + interval '24 hours'))
+);
+CREATE INDEX IF NOT EXISTS incidents_status ON incidents (status, ends_at);

@@ -17,9 +17,7 @@ import time
 
 import redis
 
-from prototype import air, build, config, crashes
-
-from . import blackspots, costs, export_map, pack, store
+from . import air, blackspots, build, config, costs, crashes, export_map, pack, places, store
 
 log = logging.getLogger("environment")
 COSTS_FILE = config.RAW / "costs.bin"
@@ -61,6 +59,8 @@ class Worker:
                 if store.save_roads(db, self.map_id, self.road_map.edges.iloc[self.order],
                                     self.road_map.crashes[self.order], noisy, self.spots()):
                     log.info("stored the road map in the database")
+                if found := places.load():
+                    store.save_places(db, found)
                 self.roads_saved = True
             if reading:
                 store.save_reading(db, air.STATION, reading)

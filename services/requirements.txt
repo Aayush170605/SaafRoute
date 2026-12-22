@@ -1,17 +1,11 @@
-# Packages for the Python services. Python 3.12.
--r ../prototype/requirements.txt
+# Everything needed to develop and test the Python services together. Each service's image installs only its own list.
+-r environment/requirements.txt
+-r recommendation/requirements.txt
 
-grpcio==1.86.1
-grpcio-tools==1.86.1
-grpcio-health-checking==1.86.1
-fastapi==0.168.3
-uvicorn==0.58.0
-redis==8.2.1
-psycopg[binary]==3.3.10
-
-# tests
-httpx==0.29.0
+# tests and checks
+pytest==9.0.2
 fakeredis==2.41.0
-
-# checks
 ruff==0.17.8
+
+# only to make proto/python again (proto/generate.sh)
+grpcio-tools==1.86.1

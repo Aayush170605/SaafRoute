@@ -1,10 +1,10 @@
-"""Every fixed number the prototype uses, with where it came from.
+"""Every fixed number this service uses, with where it came from.
 
 "Start value" means a guess that real trips should correct later (CP-28).
 """
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw"          # downloads and built files. Never in Git.
 
 # Map area: west, south, east, north (docs/decisions.md, D1)
@@ -35,13 +35,10 @@ TOMTOM_AVERAGE = 16.6                                            # Bengaluru 202
 TOMTOM_RUSH = 13.9                                               # Bengaluru 2025, rush hour
 SIGNAL_MINUTES = 10 / 60                                         # start value
 
+# How long the average trip takes compared with usual traffic. Measured on 40 random trips with the speeds above.
+TRIP_TIME = {"quiet": 0.43, "usual": 1.0, "jammed": 1.21}
+
 # --- Noise ---
 # Measured by day: 84.5 dB(A) at Hebbal Junction (2026), 52.6 to 64.4 at three residential sites.
 # So major and arterial roads count as noisy (70 or more), residential roads don't. Arterial is our guess.
 NOISY = {"major": True, "arterial": True, "residential": False}
-
-# --- When is a second route worth choosing? (D6) ---
-MAX_EXTRA_TIME = 0.30
-MAX_SHARED = 0.70
-MAX_BESIDE = 0.70
-CLEAR_GAIN = 0.05

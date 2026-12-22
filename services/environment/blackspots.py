@@ -7,7 +7,7 @@ Some stations rarely record coordinates, so real black spots are certainly missi
 import numpy as np
 from scipy.spatial import cKDTree
 
-from prototype import crashes
+from . import crashes
 
 WITHIN, AT_LEAST, SERIOUS = 250, 5, ["Fatal", "Grievous Injury"]
 

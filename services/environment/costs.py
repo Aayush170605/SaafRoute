@@ -16,6 +16,13 @@ QUIET, USUAL, JAMMED = "quiet", "usual", "jammed"
 WEEKDAY = [QUIET] * 6 + [USUAL] * 2 + [JAMMED] * 3 + [USUAL] * 6 + [JAMMED] * 4 + [USUAL] + [QUIET] * 2
 WEEKEND = [QUIET] * 8 + [USUAL] * 14 + [QUIET] * 2
 
+
+def state_at(at):
+    """The traffic to expect at a moment. The routing service follows the same table."""
+    at = at.astimezone(INDIA)
+    return (WEEKEND if at.weekday() >= 5 else WEEKDAY)[at.hour]
+
+
 AVERAGE_PM25 = 30.0      # Hebbal's usual level (docs/NUMBERS.md), used only if there was never a reading
 
 

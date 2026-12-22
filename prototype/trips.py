@@ -4,7 +4,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from . import config
+from services.environment import config
 
 # The five places the plan names, at their OpenStreetMap positions (21 Dec 2026).
 PLACES = {
@@ -30,16 +30,3 @@ def first_trips():
     table = pd.read_csv(config.ROOT / "data" / "test_trips.csv")
     return [(t["name"].replace("_", " "), (t["start_lat"], t["start_lon"]), (t["end_lat"], t["end_lon"]))
             for _, t in table.iterrows()]
-
-
-def random_trips(road_map, count=100, seed=42):
-    """Pairs of random junctions 3 to 12 km apart, away from the edge of the map."""
-    rng = np.random.default_rng(seed)
-    x, y = road_map.points.T
-    inner = np.flatnonzero((x > x.min() + 1000) & (x < x.max() - 1000) & (y > y.min() + 1000) & (y < y.max() - 1000))
-    pairs = []
-    while len(pairs) < count:
-        a, b = rng.choice(inner, 2)
-        if 3000 < np.hypot(x[a] - x[b], y[a] - y[b]) < 12000:
-            pairs.append((int(a), int(b)))
-    return pairs
