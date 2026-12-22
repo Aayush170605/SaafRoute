@@ -13,3 +13,7 @@ project_checkpoints.txt
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+
+# Built files
+web/dist/
+bin/

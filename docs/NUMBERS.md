@@ -5,8 +5,12 @@ If a number isn't here, it doesn't go on the resume. Run commands from the repo 
 - **N1** = `.venv/bin/jupyter nbconvert --to notebook --execute --inplace notebooks/01_route_check.ipynb`
 - **N2** = `.venv/bin/jupyter nbconvert --to notebook --execute --inplace notebooks/02_air_data.ipynb`
 
-- **T** = `./start.sh test` (runs the tests, then the second go or no-go test)
-- **C** = `.venv/bin/python -m prototype.crashes`
+- **T** = `.venv/bin/python -m prototype.gate` (the second go or no-go test)
+- **S** = `./start.sh test`
+- **L** = `NO_DOCKER=1 ./start.sh load`
+- **B** = `go test -run xxx -bench . ./services/routing/...`
+- **V** = `go test -v ./services/routing/search`
+- **C** = `.venv/bin/python -m services.environment.crashes`
 - **G** = `.venv/bin/python -m prototype.gps`
 
 All times and all changes in air, crashes and noise below are **estimates**. Speeds haven't been checked on
@@ -93,5 +97,67 @@ The same rules on other trips:
 ### Prototype
 | What | Value |
 |---|---|
-| Routes checked against NetworkX (T) | 100 of 100 random trips have the same cost |
+| Routes checked against NetworkX (S) | 100 of 100 random trips have the same cost |
 | First start on a clean copy, map data only (`./start.sh`) | 99 seconds |
+
+## Phase 2, 21 December 2026
+Measured on an Apple Silicon laptop, with k6 running on the same laptop.
+
+### Are the routes right?
+| What | Value |
+|---|---|
+| A* has the same cost as Dijkstra, random trips and random weights (V) | **1,000 of 1,000** |
+| Dijkstra has the same cost as Bellman-Ford, a slower and simpler method (V) | 300 of 300 |
+| A* gives a worse route if its estimate is doubled, which breaks its rule (V) | 74 of 100 trips |
+| Go and the Phase 1 Python code agree on the fastest route (S) | 60 of 60 trips |
+
+### Routing speed (L, three runs, the last one is saved in `load/results/`)
+| Load | Requests a second | p50 | p95 | p99 | Failed |
+|---|---|---|---|---|---|
+| Steady | 200 | 2.6 to 2.7 ms | **6.0 to 6.4 ms** | 7.6 to 7.7 ms | 0 |
+| 16 users asking without a break | 615 to 669 | 21 to 22 ms | 45 to 49 ms | 59 to 69 ms | 0 |
+
+Target: p95 of 50 ms or less. One earlier run missed it at the steady load (p95 62 ms, 198 a second), while a second copy
+of the app and a browser were running on the same laptop. So measure with nothing else running.
+
+### Inside the routing service
+| What | Value |
+|---|---|
+| Loading the road map: reading it (B), and at a real start (in the log) | 2.2 ms, 4 to 8 ms |
+| Memory: Go's own count at start (in the log), and the whole program after some use (`ps`) | 11 MB, 40 MB |
+| One search: Dijkstra, and A* for the fastest route (B) | 1.17 ms, 0.51 ms |
+| Junctions A* finishes, compared with Dijkstra, with mixed weights (V) | 79% |
+| One full request, several searches (B) | 3.2 ms |
+| Memory used by one request, before and after reusing lists (B) | 6.6 MB, 0.18 MB |
+
+### Routes and data
+| What | Value |
+|---|---|
+| Trips between the plan's five places with a clearly different route: quiet, usual, jammed | 13, 13 and 18 of 20 |
+| Places with 5 or more serious crashes within 250 m in 3 years (`services/environment/blackspots.py`) | 8, four on Bellary Road |
+
+## Phase 3, 21 December 2026
+- Gate: `.venv/bin/python -m pytest tests/e2e`, with `./start.sh` and Docker running: 8 of 8 passed (22 Dec 2026). Two people with
+  different priorities got different routes for the same trip, Yelahanka to Manyata.
+- **N3** = `.venv/bin/jupyter nbconvert --to notebook --execute --inplace notebooks/03_scoring.ipynb`
+
+### Recommendations (N3): 100 random trips, all 24 rankings, usual traffic
+| What | Value |
+|---|---|
+| The recommended route is the fastest one | 38% |
+| "No clear difference" | 38% |
+| Trips where different priorities can give different routes | 76% |
+
+### If our start values are a little wrong (N3)
+| Changed | Recommendations that change |
+|---|---|
+| Weight of the first priority, 0.45 or 0.60 instead of 0.52 | 5%, 7% |
+| Fully happy with 0% or 10% extra time instead of 5% | 9%, 10% |
+| Unhappy at 25% or 40% more instead of 30% | 2%, 3% |
+| Fully happy with 20% or 40% less instead of 30% | 9%, 9% |
+| "Close" means within 0.03 or 0.08 instead of 0.05 | 7%, 10% |
+
+So no single number decides much. The last one matters most for how often we say "no clear difference": 25% to 54%.
+
+### Trip time compared with usual traffic
+Same 40 trips as the "usual" speeds: quiet 0.43, jammed 1.21. Used only for the best time to leave.

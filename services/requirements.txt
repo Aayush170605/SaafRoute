@@ -1,0 +1,11 @@
+# Everything needed to develop and test the Python services together. Each service's image installs only its own list.
+-r environment/requirements.txt
+-r recommendation/requirements.txt
+
+# tests and checks
+pytest==9.0.2
+fakeredis==2.41.0
+ruff==0.17.8
+
+# only to make proto/python again (proto/generate.sh)
+grpcio-tools==1.86.1

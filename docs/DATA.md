@@ -81,7 +81,38 @@ Four usable drives on Bellary Road so far, between 4.8 and 27 km/h. That is too 
 aren't used yet. The server is run by volunteers and limits downloads, so `.venv/bin/python -m prototype.gps`
 takes a few pages at a time and waits when asked.
 
+## Road costs
+
+`services/environment` makes a new numbered set of costs every hour, for three traffic states. Each set records where its
+numbers came from.
+
+| Cost | Real part | Estimated part |
+|---|---|---|
+| Minutes | Length, type and signals (OpenStreetMap), city average speed (TomTom) | Speed on each road |
+| PM2.5 | Hebbal reading (OpenAQ) | Difference between roads, from CSTEP's factors |
+| Crashes | Police reports, 2016 to 2023 | Correction for crashes with no location |
+| Noisy minutes | A few measured sites | Which road types are noisy |
+
+We refuse air readings that are missing, zero, negative or above 500, and call one old after 3 hours. The Hebbal reading
+changes the PM2.5 of every road by the same share, so it changes the amount shown but never which route is cleaner.
+
+## Black spots
+
+The traffic police list has not arrived, so we find our own: places with 5 or more serious crashes within 250 m in 3 years,
+from the police reports. There are 8. Yelahanka and Hebbal record few locations, so some real ones are missing.
+
 ## Noise
 
 Hebbal Junction measured 84.5 dB(A) by day and three residential sites 53 to 64. So major roads count as
 noisy (70 or more) and residential roads don't. No arterial road was measured, so counting them as noisy is our guess.
+
+## Usual air by month and hour
+
+`services/environment/usual_pm25.json` holds 288 averages (12 months, 24 hours) of Hebbal's PM2.5 from January 2024 to
+December 2026, made from the air archive above. Each comes from 63 to 93 readings. December is about 56 ug/m3 at 8 am and
+28 at 2 to 3 pm. It is a derived database under the ODbL, credit CPCB.
+
+## What we keep about people
+
+Keycloak keeps the email address and password. The recommendation service keeps your priorities, under a number that
+isn't your name. The environment service keeps the problems you report, with that number. Trips are not kept.

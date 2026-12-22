@@ -3,7 +3,9 @@ import networkx as nx
 import numpy as np
 import pytest
 
-from prototype import build, trips
+from prototype.routes import options
+from services.environment import build
+from services.environment.roadmap import random_trips
 
 pytestmark = pytest.mark.skipif(not build.FACTS.exists(), reason="run ./start.sh once first")
 
@@ -21,15 +23,15 @@ def test_routes_match_a_separate_library(real):
     mix = sum(w * costs[f] / costs[f].mean() for f, w in zip(("minutes", "soot", "crashes"), rng.random(3)))
     graph = nx.MultiDiGraph()
     graph.add_weighted_edges_from(zip(road_map.start.tolist(), road_map.end.tolist(), mix.tolist()))
-    for a, b in trips.random_trips(road_map, count=100, seed=1):
+    for a, b in random_trips(road_map, count=100, seed=1):
         ours = mix[road_map.cheapest(a, b, mix)].sum()
         assert ours == pytest.approx(nx.bidirectional_dijkstra(graph, a, b)[0], rel=1e-9)
 
 
 def test_every_route_is_connected_and_ends_in_the_right_place(real):
     road_map, costs = real
-    for a, b in trips.random_trips(road_map, count=10, seed=2):
-        found = road_map.options(a, b, costs)
+    for a, b in random_trips(road_map, count=10, seed=2):
+        found = options(road_map, a, b, costs)
         for route in found:
             assert road_map.start[route.edges[0]] == a and road_map.end[route.edges[-1]] == b
             assert (road_map.end[route.edges[:-1]] == road_map.start[route.edges[1:]]).all()

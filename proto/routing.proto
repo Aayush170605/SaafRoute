@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package saafroute.routing.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Aayush170605/SaafRoute/proto/routingpb";
+
+// Finds different driving routes inside the pilot area. Only our own services call it.
+service Routing {
+  rpc FindRoutes(FindRoutesRequest) returns (FindRoutesReply);
+}
+
+message Point {
+  double lat = 1;
+  double lon = 2;
+}
+
+message FindRoutesRequest {
+  Point start = 1;
+  Point end = 2;
+  google.protobuf.Timestamp departure = 3;  // now, if empty
+  double limit = 4;                         // most extra time: 0.10 is 10% longer. 0 means 0.30
+  string traffic = 5;                       // quiet, usual or jammed. Empty: chosen from the departure
+}
+
+message FindRoutesReply {
+  repeated Route routes = 1;  // the fastest is first
+  CostInfo costs = 2;
+  string traffic = 3;         // the traffic state that was used
+  double start_gap_metres = 4;  // from the asked place to the nearest junction
+  double end_gap_metres = 5;
+}
+
+// Which road costs were used, so every answer can say how old its data is.
+message CostInfo {
+  int64 version = 1;
+  google.protobuf.Timestamp created = 2;
+  double pm25 = 3;          // micrograms per cubic metre at Hebbal
+  string pm25_time = 4;     // when it was measured. Empty if there was no real reading
+}
+
+message Route {
+  string label = 1;
+  double metres = 2;
+  Totals totals = 3;
+  Change change = 4;                // empty for the fastest route
+  repeated sint32 line_lat = 5;     // the shape, in millionths of a degree
+  repeated sint32 line_lon = 6;
+  repeated Point stops = 7;         // for a Google Maps link
+}
+
+// Everything except metres is an estimate.
+message Totals {
+  double minutes = 1;
+  double pm25_low = 2;       // PM2.5 x minutes, with the smaller and larger published factor
+  double pm25_high = 3;
+  double soot = 4;
+  double ultrafine = 5;
+  double crashes = 6;        // recorded injury crashes a year on these roads
+  double noisy_minutes = 7;  // on roads estimated at 70 dB(A) or more
+}
+
+// Compared with the fastest route: -0.10 is 10% less.
+message Change {
+  double time = 1;
+  double pm25 = 2;
+  double fumes = 3;
+  double crashes = 4;
+  double noise = 5;
+  double shared = 6;
+  bool different = 7;  // false if it mostly follows, or runs right beside, the fastest route
+}

@@ -1,7 +1,7 @@
 # Extra packages for the notebooks. Python 3.12.
 # Install: .venv/bin/pip install -r notebooks/requirements.txt
 
--r ../prototype/requirements.txt
+-r ../services/requirements.txt
 
 folium==1.0.0
 scikit-learn==1.10.0   # OSMnx needs it to find the nearest junction
