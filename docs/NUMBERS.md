@@ -161,3 +161,12 @@ So no single number decides much. The last one matters most for how often we say
 
 ### Trip time compared with usual traffic
 Same 40 trips as the "usual" speeds: quiet 0.43, jammed 1.21. Used only for the best time to leave.
+
+## Phase 4
+**Not measured yet.** These must come from Kubernetes, not from a rehearsal:
+
+1. `./start.sh cluster` prints how long it took to bring everything up.
+2. `./start.sh failures` writes one line for each test to `load/results/failures.md`. That table goes here, also the lines that went wrong.
+
+It holds the requests a second and the p95 through the gateway (tests `speed` and `busiest`), and the failure tests. k6 runs on the
+same laptop as everything else, so a separate server would probably be faster.

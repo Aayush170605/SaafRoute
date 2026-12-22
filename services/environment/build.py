@@ -10,11 +10,12 @@ import time
 import geopandas as gpd
 import pandas as pd
 
-from . import config, crashes, places, roads
+from . import blackspots, config, crashes, places, roads
 from .roadmap import RoadMap, random_trips
 
 ROADS, JUNCTIONS = config.RAW / "road_costs.parquet", config.RAW / "road_junctions.parquet"
 FACTS = config.RAW / "build_facts.json"
+SPOTS = config.RAW / "blackspots.json"
 
 
 def average_speed(road_map, speed, pairs):
@@ -59,6 +60,12 @@ def make(say=print):
     say(f"Built in {time.time() - started:.0f} seconds")
 
 
+def find_spots():
+    """Done here, once, so the running services never need the police reports themselves."""
+    mapped, _ = crashes.prepare(crashes.load())
+    SPOTS.write_text(json.dumps(blackspots.find(gpd.read_parquet(ROADS), mapped)))
+
+
 def load():
     """-> (road map, speeds for each traffic state, facts about the build)"""
     facts = json.loads(FACTS.read_text())
@@ -68,5 +75,8 @@ def load():
 if __name__ == "__main__":
     if "--fresh" in sys.argv or not (ROADS.exists() and JUNCTIONS.exists() and FACTS.exists()):
         make()
+        find_spots()
+    elif not SPOTS.exists():
+        find_spots()
     else:
         print("Map data is already built")

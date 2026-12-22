@@ -1,0 +1,618 @@
+{
+ "uid": "saafroute",
+ "title": "SaafRoute",
+ "schemaVersion": 42,
+ "version": 1,
+ "editable": true,
+ "refresh": "10s",
+ "timezone": "browser",
+ "time": {
+  "from": "now-15m",
+  "to": "now"
+ },
+ "panels": [
+  {
+   "id": 1,
+   "title": "Requests a second",
+   "type": "stat",
+   "description": "Through the gateway, over the last minute.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "graphMode": "area",
+    "colorMode": "none"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "noValue": "none yet",
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(rate(http_server_request_duration_seconds_count{job=\"gateway\", http_route=~\".*/api/.*\"}[1m]))",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "title": "Failed requests",
+   "type": "stat",
+   "description": "Answers with an error of ours (500 and up).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "graphMode": "area",
+    "colorMode": "none"
+   },
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "noValue": "none yet",
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "(sum(rate(http_server_request_duration_seconds_count{job=\"gateway\", http_route=~\".*/api/.*\", http_response_status_code=~\"5..\"}[1m])) or vector(0)) / sum(rate(http_server_request_duration_seconds_count{job=\"gateway\", http_route=~\".*/api/.*\"}[1m]))",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "p95 of a route search",
+   "type": "stat",
+   "description": "95 of 100 searches are faster than this, measured at the gateway.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "graphMode": "area",
+    "colorMode": "none"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "none yet",
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"gateway\", http_route=\"POST /api/routes\"}[1m])))",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "Age of the air reading",
+   "type": "stat",
+   "description": "Since the station measured it. The page says \"older data\" after 3 hours.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "graphMode": "area",
+    "colorMode": "none"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "none yet",
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(saafroute_air_age_seconds)",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "title": "From news to use",
+   "type": "stat",
+   "description": "How long after \"new costs are ready\" the slowest routing copy used them. This includes the wait for Kafka.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "graphMode": "area",
+    "colorMode": "none"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "none yet",
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(saafroute_costs_delay_seconds)",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "News waiting for Kafka",
+   "type": "stat",
+   "description": "Saved in the database and not sent yet. It grows while Kafka is down.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "graphMode": "area",
+    "colorMode": "none"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "none yet",
+     "custom": {}
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "max(saafroute_news_waiting)",
+     "legendFormat": "",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "title": "Requests a second, by call",
+   "type": "timeseries",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "noValue": "none yet",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count{job=\"gateway\", http_route=~\".*/api/.*\"}[1m]))",
+     "legendFormat": "{{http_route}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "title": "Failed requests a second",
+   "type": "timeseries",
+   "description": "Empty is good.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 4,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "noValue": "none yet",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (http_route, http_response_status_code) (rate(http_server_request_duration_seconds_count{job=\"gateway\", http_route=~\".*/api/.*\", http_response_status_code=~\"5..\"}[1m]))",
+     "legendFormat": "{{http_route}} {{http_response_status_code}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "title": "p95 at each step of a route search",
+   "type": "timeseries",
+   "description": "Each line includes the ones below it.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "none yet",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"gateway\", http_route=\"POST /api/routes\"}[1m])))",
+     "legendFormat": "gateway",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"recommendation\", http_route=\"/routes\"}[1m])))",
+     "legendFormat": "recommendation",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    },
+    {
+     "refId": "C",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(rpc_server_duration_seconds_bucket[1m])))",
+     "legendFormat": "routing",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "title": "Requests a second, by copy of routing",
+   "type": "timeseries",
+   "description": "The copies should share the work evenly.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "noValue": "none yet",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum by (instance) (rate(rpc_server_duration_seconds_count[1m]))",
+     "legendFormat": "{{instance}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "title": "Road cost version, by copy of routing",
+   "type": "timeseries",
+   "description": "A step up is an update. All copies should step together.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "none yet",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "saafroute_costs_version",
+     "legendFormat": "{{instance}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "title": "p95 of each call",
+   "type": "timeseries",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "numbers"
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "desc"
+    }
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 8
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "noValue": "none yet",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{job=\"gateway\", http_route=~\".*/api/.*\"}[1m])))",
+     "legendFormat": "{{http_route}}",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "numbers"
+     }
+    }
+   ]
+  },
+  {
+   "id": 99,
+   "title": "The latest route searches. Click one to see its steps",
+   "type": "table",
+   "datasource": {
+    "type": "jaeger",
+    "uid": "requests"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 24,
+    "h": 10
+   },
+   "options": {},
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "jaeger",
+      "uid": "requests"
+     },
+     "queryType": "search",
+     "service": "gateway",
+     "operation": "POST /api/routes",
+     "limit": 20
+    }
+   ]
+  }
+ ]
+}

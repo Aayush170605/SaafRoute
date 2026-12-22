@@ -4,7 +4,6 @@ import json
 import requests
 
 from . import config
-from .roads import SERVERS
 
 FILE = config.RAW / "osm_places.json"
 KINDS = {                       # OpenStreetMap tag -> the word we show
@@ -28,7 +27,7 @@ def download():
     ]
     found = []
     for question in questions:
-        for server in SERVERS:
+        for server in config.OSM_SERVERS:
             try:
                 reply = requests.post(f"{server}/interpreter", timeout=40,
                                       data={"data": f"[out:json][timeout:25];({question});out center tags;"})

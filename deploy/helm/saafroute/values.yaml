@@ -1,0 +1,23 @@
+# What can be changed without touching the templates. deploy/kind/up.sh fills in the image versions.
+images: # the version of each image. up.sh uses the image's own fingerprint, so only what changed is restarted
+  gateway: local
+  routing: local
+  recommendation: local
+  environment: local
+
+webUrl: http://localhost:8000 # where people open SaafRoute
+signInUrl: http://localhost:8180/realms/saafroute # as the browser sees it
+testInbox: "" # the address of Mailpit, if emails don't go to real people
+
+gateway:
+  copies: 2
+  perMinute: 60 # requests for each person. The failure tests need more
+recommendation:
+  copies: 2
+  oldAfterMinutes: 180 # from this age the page says "older data"
+routing: # more copies when they are busy, fewer when it is quiet
+  fewest: 3
+  most: 6
+  busyAt: 70 # percent of the CPU that each copy asks for
+environment:
+  fetchAt: "12 * * * *" # look for a new air reading every hour, 12 minutes past

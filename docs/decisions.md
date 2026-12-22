@@ -162,7 +162,7 @@ or old token is always refused, and never treated as a guest.
 ## D20. Only the gateway checks tokens
 It checks the signature, issuer, audience, end time and kind of token. Then it removes the token and tells the inside
 services who is asking, in a header. So those services must never be reachable from outside: on a laptop they listen on
-127.0.0.1 only, and in Kubernetes a network rule will block everyone but the gateway (CP-19).
+127.0.0.1 only, and in Kubernetes network rules block everyone but the gateway (D28).
 
 ## D21. If something stops
 | Stops | What still works |
@@ -170,7 +170,10 @@ services who is asking, in a header. So those services must never be reachable f
 | Keycloak | People who are signed in stay signed in until their token ends (5 minutes). Guests are not affected |
 | Redis | Limits are counted inside the gateway. Email and reports are refused, because we can't count them safely |
 | PostgreSQL | Routes work with the usual priorities, and the page says so |
-| Environment service | Routes work. Place search, problems and the best time don't |
+| Environment service | Routes work with the last road costs, marked "older data" after 3 hours. Place search, problems and the best time don't |
+| Kafka | Routes work. New costs wait in PostgreSQL and arrive when Kafka is back (D27) |
+| One copy of routing | Nobody notices. The request is sent to another copy (D28) |
+| Grafana, Prometheus or Jaeger | Nothing changes, except that we can't look |
 
 ## D22. Best time to leave uses averages
 Average PM2.5 at Hebbal for each month and hour, times how long a trip usually takes at that hour. The hours of quiet and
@@ -209,3 +212,58 @@ Keycloak asked for at least 10 characters. Aayush wanted no rule, so people can 
 This is fine while everything runs on one laptop, because sign-in can't be reached from outside it. A short password is
 easy to guess, so the rule should come back before a public server (CP-29). It is one line in `deploy/keycloak/setup.py`.
 Still on: passwords are stored hashed, and many wrong guesses in a row lock the account for a while.
+
+## D27. Kafka tells the services that something is new
+A new air reading comes once an hour, so Kafka isn't here for the amount of data. It is here for two things: routing gets
+new costs without stopping, and a service that was away can catch up afterwards.
+
+```
+new air reading -> [air.readings] -> worker makes new costs, puts them in Redis -> [roads.costs] -> every copy of routing
+```
+
+- **Only a number travels.** The costs are 6 MB and stay in Redis. The message says "version 143 is ready".
+- **Nothing gets lost.** A reading and the message about it are saved in PostgreSQL in one step (an "outbox" table). The
+  worker sends what is in that table, and marks it as sent only after Kafka confirms. If Kafka is down, the messages wait.
+- **The same message twice changes nothing.** Kafka promises "at least once", so this will happen. Each message has an id. The
+  worker writes that id next to the costs it made, and routing ignores a version it already has.
+- **Changing costs stops nobody.** Routing loads the new costs next to the old ones, checks them, and then switches in one
+  step. A request that has already started finishes on the old costs.
+- **If a message is missed anyway**, routing looks in Redis every 5 minutes.
+- **Statistics may get lost.** `trips.recommended` is sent without waiting, because it must never slow down a route. It holds the
+  area to about 1 km, and no person.
+- One broker is enough for a laptop. A real server would need three, or Kafka itself is the weak point.
+- Without Kafka (`NO_DOCKER=1`) the worker does it all alone, and routing looks for new costs every 30 seconds.
+
+## D28. How it runs in Kubernetes
+- **Helm for our services, simple files for the rest.** Our services change often and share settings. PostgreSQL, Kafka and the
+  others hardly change.
+- **"Ready" and "alive" are different questions.** Ready: may this copy get requests? Alive: should it be restarted? Trouble in another
+  service is never a reason to restart. If it were, one problem would restart everything.
+- **A stopping copy waits 5 seconds first**, so everyone hears that it is going. Then it finishes its requests.
+- **recommendation chooses the copy of routing itself.** gRPC keeps one connection open for a long time, so an ordinary Kubernetes
+  service would send everything to one copy. If a copy stops halfway, the request goes to another. That is safe, because
+  finding a route changes nothing. Emails and reports are never sent twice like this.
+- **Routing has 3 to 6 copies**, depending on how busy the CPU is. The worker has exactly one, or there would be two versions of the costs.
+- **Nobody may call anybody, except where a rule allows it** (`deploy/helm/saafroute/templates/network.yaml`). `./start.sh cluster` tests
+  this each time with two programs that try calls they shouldn't make.
+- **The agents (Phase 5) get the least**, because they read text from strangers: only Kafka, the database and the internet. Before they are
+  built, each service needs a database password of its own. Now they all use "local-only", so the rule alone isn't enough.
+- The simple passwords and Keycloak's development mode are fine on a laptop only. Change both before a public server (CP-29).
+
+## D29. What we write down about requests
+- **One number joins everything.** The request number in the log and in the answer is also the trace number in Grafana.
+- **Never a place, a person or an email address.** FastAPI and httpx can make traces by themselves, but they write down whole web
+  addresses, and ours can hold "lat=13.05". So that is off, and a test checks it.
+- **Watching must not trouble the services.** If Prometheus or Jaeger is away, the services go on, and still stop within 3 seconds.
+- Traces are kept in memory and numbers for 2 days. That is enough to look at a problem on a laptop.
+
+## D30. What breaking things found
+Before trying Kubernetes, the failure tests ran against real copies of our services on the laptop, with a pretend Kafka. They
+and the tests written with them found these mistakes, all fixed:
+
+| Found | Why it mattered |
+|---|---|
+| On a brand-new Kafka the worker sent news before the topics existed, and tried again for ever | The first start would never have worked |
+| Control+C could leave the worker stuck: it gets two stop signals, and Python's `Event` can lock itself when both come at once | Old workers stayed behind, and the `./start.sh` window hung |
+| With Jaeger away, the Python services needed over 30 seconds to stop | Kubernetes would have killed them halfway |
+| FastAPI traced requests by itself, with the searched place in it | Private, and it counted every request twice |

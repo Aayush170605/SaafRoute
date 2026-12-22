@@ -91,6 +91,15 @@ def test_routes_still_work_when_priorities_cannot_be_loaded(web):
     assert web.get("/me/preferences", headers=RAVI).status_code == 503
 
 
+def test_statistics_name_an_area_and_never_a_person_or_a_place(web, monkeypatch):
+    sent = []
+    monkeypatch.setattr(service.app.state.news, "send", lambda topic, data: sent.append((topic, data)))
+    trip = {"start": {"lat": 13.100712, "lon": 77.596345}, "end": {"lat": 13.048412, "lon": 77.620734}}
+    web.post("/routes", headers={"X-User-ID": "ravi", "X-Request-ID": "abc123"}, json=trip)
+    assert sent == [("trips.recommended", {"from": [13.1, 77.6], "to": [13.05, 77.62], "traffic": "usual", "choices": 2, "clear": True,
+                                           "recommended": sent[0][1]["recommended"], "costs_version": 7})]
+
+
 def test_the_request_id_reaches_routing(web):
     web.post("/routes", headers={"X-Request-ID": "abc123"}, json=TRIP)
     assert service.app.state.routing.metadata["x-request-id"] == "abc123"

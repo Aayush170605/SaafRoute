@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/Aayush170605/SaafRoute/services/routing/costs"
 	"github.com/Aayush170605/SaafRoute/services/routing/graph"
 	"github.com/Aayush170605/SaafRoute/services/routing/pool"
@@ -66,7 +68,9 @@ type Finder struct {
 
 // Find returns the fastest route first. `limit` is the most extra time allowed: 0.10 means 10% longer.
 func (f *Finder) Find(ctx context.Context, t *costs.Table, start, end int32, limit float64) ([]Route, error) {
+	_, step := otel.Tracer("saafroute").Start(ctx, "find the fastest route")
 	first := search.AStar(search.Problem{Graph: f.Graph, Cost: t.Time, Start: start, End: end, PerMetre: t.PerMetre})
+	step.End()
 	if !first.Found || len(first.Roads) == 0 {
 		return nil, ErrNoRoute
 	}
@@ -74,6 +78,8 @@ func (f *Finder) Find(ctx context.Context, t *costs.Table, start, end int32, lim
 
 	// Search again with each lean, fully and at half strength. These don't depend on each other, so they
 	// run side by side in the pool.
+	_, step = otel.Tracer("saafroute").Start(ctx, "search with other priorities")
+	defer step.End() // ending it twice is fine
 	found := make([][]int32, 2*len(leans))
 	var wait sync.WaitGroup
 	for i := range found {
@@ -104,10 +110,13 @@ func (f *Finder) Find(ctx context.Context, t *costs.Table, start, end int32, lim
 		}
 	}
 	wait.Wait()
+	step.End()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 
+	_, compared := otel.Tracer("saafroute").Start(ctx, "compare the routes")
+	defer compared.End()
 	near := f.newCorridor(fastest.Roads)
 	kept := []Route{fastest}
 	for i, roads := range found {

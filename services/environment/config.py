@@ -2,10 +2,14 @@
 
 "Start value" means a guess that real trips should correct later (CP-28).
 """
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RAW = ROOT / "data" / "raw"          # downloads and built files. Never in Git.
+RAW = Path(os.environ.get("DATA_DIR") or ROOT / "data" / "raw")     # downloads and built files. Never in Git.
+
+# OpenStreetMap's main server is often full, so try a mirror too. Both serve the same data.
+OSM_SERVERS = ["https://overpass-api.de/api", "https://maps.mail.ru/osm/tools/overpass/api"]
 
 # Map area: west, south, east, north (docs/decisions.md, D1)
 BOX = (77.54, 13.02, 77.66, 13.15)

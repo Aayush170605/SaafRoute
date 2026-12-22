@@ -1,0 +1,59 @@
+# Finds routes. Each copy has the whole road map in memory, so any copy can answer any request.
+apiVersion: v1
+kind: Service
+metadata: { name: routing }
+spec:
+  clusterIP: None # gives the address of every copy, so the caller can share its requests between them itself
+  selector: { app: routing }
+  ports: [{ name: grpc, port: 50051 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: routing }
+spec: # no number of copies here: the autoscaler below decides that
+  minReadySeconds: 5
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } } # start a new copy first, then stop an old one
+  selector: { matchLabels: { app: routing } }
+  template:
+    metadata: { labels: { app: routing } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      {{- include "saafroute.spread" "routing" | nindent 6 }}
+      terminationGracePeriodSeconds: 25
+      containers:
+        - name: routing
+          image: saafroute/routing:{{ .Values.images.routing }}
+          {{- include "saafroute.container" . | nindent 10 }}
+          {{- include "saafroute.goodbye" . | nindent 10 }}
+          env:
+            - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+            - { name: GOMEMLIMIT, value: 200MiB }
+            {{- include "saafroute.watching" . | nindent 12 }}
+          ports: [{ containerPort: 50051 }]
+          # Two questions. "Ready" means the map and road costs are loaded, so send requests. "Alive" means the program
+          # works. Waiting for costs is not a reason to restart it.
+          readinessProbe: { grpc: { port: 50051 }, periodSeconds: 2, timeoutSeconds: 2 }
+          livenessProbe: { grpc: { port: 50051, service: alive }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 250m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts: [{ name: road-data, mountPath: /data, readOnly: true }]
+      volumes: [{ name: road-data, persistentVolumeClaim: { claimName: road-data, readOnly: true } }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: routing }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: routing }
+  minReplicas: {{ .Values.routing.fewest }}
+  maxReplicas: {{ .Values.routing.most }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ .Values.routing.busyAt }} } }
+---
+# Kubernetes may never move so many copies at once that fewer than two are left.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: routing }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: routing } }

@@ -5,6 +5,8 @@
 #   ./start.sh test     run every test instead
 #   ./start.sh load     measure how fast the routing service is, with k6
 #   ./start.sh fresh    build the map data again, then start
+#   ./start.sh cluster  run everything in Kubernetes instead (needs kind and helm). "cluster stop" removes it
+#   ./start.sh failures break things on purpose while people ask for routes, and write down what happens
 #
 # With Docker open you get everything: accounts, saved priorities, reports and email. Without Docker you can still
 # plan trips as a guest.
@@ -20,10 +22,12 @@ RECOMMENDATION_PORT="${RECOMMENDATION_PORT:-8001}"
 ENVIRONMENT_PORT="${ENVIRONMENT_PORT:-8002}"
 export RECOMMENDATION_URL="http://127.0.0.1:$RECOMMENDATION_PORT" ENVIRONMENT_URL="http://127.0.0.1:$ENVIRONMENT_PORT"
 
-case "$MODE" in run|test|load|fresh) ;; *) echo "Use: ./start.sh, or add test, load or fresh"; exit 1 ;; esac
+case "$MODE" in run|test|load|fresh|cluster|failures) ;; *) echo "Use: ./start.sh, or add test, load, fresh, cluster or failures"; exit 1 ;; esac
 need() { command -v "$1" >/dev/null || { echo "$2 is missing. Run: $3"; exit 1; }; }
+if [ "$MODE" = cluster ] && [ "${2:-}" = stop ]; then exec deploy/kind/up.sh stop; fi
 need go "Go" "brew install go"
 need npm "Node.js" "brew install node"
+if [ "$MODE" = failures ]; then exec "$PYTHON" tests/failures/run.py "${@:2}"; fi
 
 # 1. Python packages, in their own folder. Installed again only when a list changes.
 if [ ! -x "$PYTHON" ]; then
@@ -46,6 +50,7 @@ fi
 
 # 3. Road data, the Go programs and the web page
 if [ "$MODE" = fresh ]; then "$PYTHON" -m services.environment.build --fresh; else "$PYTHON" -m services.environment.build; fi
+if [ "$MODE" = cluster ]; then exec deploy/kind/up.sh; fi
 go build -o bin/routing ./services/routing
 go build -o bin/gateway ./services/gateway
 if ! cmp -s web/package-lock.json web/node_modules/.installed.json; then
@@ -71,10 +76,14 @@ if [ "$MODE" = test ]; then
   exit $RESULT
 fi
 
-# 5. PostgreSQL, Redis, Keycloak (sign-in) and Mailpit (catches emails), if Docker is open
+# 5. The ready-made parts, if Docker is open: PostgreSQL, Redis, Keycloak (sign-in), Kafka (messages between services),
+#    Mailpit (catches emails) and Grafana (shows how it is doing)
 ENVIRONMENT_DB="" RECOMMENDATION_DB="" SIGN_IN="" INBOX=""
 if [ -z "${NO_DOCKER:-}" ] && [ "$MODE" != load ] && docker info >/dev/null 2>&1; then
-  echo "Starting PostgreSQL, Redis, Keycloak and Mailpit (a few minutes the first time)"
+  if docker ps --format '{{.Names}}' | grep -qx saafroute-control-plane; then
+    echo "SaafRoute is already running in Kubernetes: http://localhost:$PORT. To stop that first: ./start.sh cluster stop"; exit 1
+  fi
+  echo "Starting PostgreSQL, Redis, Keycloak, Kafka, Mailpit and Grafana (a few minutes the first time)"
   # Only the mail settings leave .env here. They are never printed.
   while IFS='=' read -r name value; do
     value="${value%\"}"; value="${value#\"}"
@@ -86,7 +95,9 @@ if [ -z "${NO_DOCKER:-}" ] && [ "$MODE" != load ] && docker info >/dev/null 2>&1
     ENVIRONMENT_DB="postgresql://environment:local-only@127.0.0.1:5433/saafroute"
     RECOMMENDATION_DB="postgresql://recommendation:local-only@127.0.0.1:5433/saafroute"
     SIGN_IN="http://localhost:8180/realms/saafroute"
-    export REDIS_URL="redis://127.0.0.1:6380/0"
+    export REDIS_URL="redis://127.0.0.1:6380/0" KAFKA_BROKERS="127.0.0.1:9094"
+    export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="http://127.0.0.1:14318/v1/traces"
+    export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT="http://127.0.0.1:9390/api/v1/otlp/v1/metrics"
   else
     echo "They didn't start, so SaafRoute will run for guests only, using files."
   fi
@@ -94,7 +105,14 @@ fi
 
 # 6. The services. Control+C, or one of them stopping, stops them all.
 PIDS=()
-finish() { trap - EXIT INT TERM; [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
+finish() {
+  trap - EXIT INT TERM
+  [ ${#PIDS[@]} -gt 0 ] || return 0
+  kill "${PIDS[@]}" 2>/dev/null || true
+  for _ in $(seq 150); do kill -0 "${PIDS[@]}" 2>/dev/null || break; sleep 0.1; done   # up to 15 seconds to finish their work
+  kill -9 "${PIDS[@]}" 2>/dev/null || true                                             # never leave one behind
+  wait 2>/dev/null || true
+}
 trap finish EXIT
 trap 'exit 0' INT TERM
 wait_for() { # address, name
@@ -117,7 +135,7 @@ else
 fi
 for _ in $(seq 120); do [ -f data/raw/costs.bin ] && break; sleep 0.5; done
 bin/routing & PIDS+=($!)
-SERVE="$PYTHON -m uvicorn --log-level warning --no-access-log"
+SERVE="$PYTHON -m uvicorn --log-level warning --no-access-log --timeout-keep-alive 75"
 if [ "$MODE" = load ]; then
   $SERVE --port "$RECOMMENDATION_PORT" services.recommendation.app:app & PIDS+=($!)
   wait_for "$RECOMMENDATION_URL/ready" "Routing"
@@ -139,6 +157,7 @@ echo "SaafRoute is running at http://localhost:$PORT"
 if [ -n "$SIGN_IN" ]; then
   echo "Demo accounts: ravi@example.com, asha@example.com and reviewer@example.com. Their password is local-only-demo"
   echo "Or make your own account with any email address and a password. It is kept only on this laptop"
+  echo "How it is doing (requests, errors, times, data age): http://localhost:3300"
   if [ -n "$INBOX" ]; then echo "No mail account in .env, so emails don't leave this laptop. Read them at $INBOX"; fi
 else
   echo "Guests only: open Docker and start again for accounts, reports and email."

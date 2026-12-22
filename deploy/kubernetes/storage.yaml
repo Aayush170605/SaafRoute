@@ -1,0 +1,77 @@
+# PostgreSQL and Redis, one copy each. A StatefulSet gives a pod the same disk again after a restart.
+# The simple passwords are fine here: nothing outside the cluster can reach these. Never use them on a server.
+apiVersion: v1
+kind: Service
+metadata: { name: db }
+spec:
+  clusterIP: None
+  selector: { app: db }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: db }
+spec:
+  serviceName: db
+  replicas: 1
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata: { labels: { app: db } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: db
+          image: imresamu/postgis:18-3.6-alpine
+          env:
+            - { name: POSTGRES_PASSWORD, value: local-only }
+            - { name: POSTGRES_DB, value: saafroute }
+          ports: [{ containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, saafroute] }
+            periodSeconds: 3
+            timeoutSeconds: 3
+          livenessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres] }
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 512Mi } }
+          volumeMounts:
+            - { name: disk, mountPath: /var/lib/postgresql }
+            - { name: setup, mountPath: /docker-entrypoint-initdb.d/20-setup.sql, subPath: 20-setup.sql }
+      volumes: [{ name: setup, configMap: { name: db-setup } }]
+  volumeClaimTemplates:
+    - metadata: { name: disk }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis }
+spec:
+  clusterIP: None
+  selector: { app: redis }
+  ports: [{ port: 6379 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: redis }
+spec:
+  serviceName: redis
+  replicas: 1
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: redis
+          image: redis:8.4-alpine
+          args: [redis-server, --dir, /data, --save, "60 1"] # to disk after a minute, so the road costs survive a restart
+          ports: [{ containerPort: 6379 }]
+          readinessProbe: { exec: { command: [redis-cli, ping] }, periodSeconds: 3, timeoutSeconds: 3 }
+          livenessProbe: { exec: { command: [redis-cli, ping] }, periodSeconds: 15, timeoutSeconds: 5 }
+          resources: { requests: { cpu: 50m, memory: 32Mi }, limits: { memory: 128Mi } }
+          volumeMounts: [{ name: disk, mountPath: /data }]
+  volumeClaimTemplates:
+    - metadata: { name: disk }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 200Mi } } }

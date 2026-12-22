@@ -9,16 +9,17 @@ import contextlib
 import datetime as dt
 import logging
 import os
-import time
 import uuid
 from typing import Annotated, Literal
 
 import psycopg
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, Field
+
+from services.shared import events, telemetry
 
 from . import config, places, store, usual_air
 
@@ -50,6 +51,7 @@ class Database:
 @contextlib.asynccontextmanager
 async def running(app):
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    finish = telemetry.start("environment")
     app.state.db = Database(os.environ.get("DATABASE_URL", ""))
     app.state.places = places.load()            # used only when there is no database
     if app.state.db.pool:
@@ -57,20 +59,13 @@ async def running(app):
     yield
     if app.state.db.pool:
         app.state.db.pool.close()
+    finish()
 
 
-app = FastAPI(title="SaafRoute environment", lifespan=running)
+app = FastAPI(title="SaafRoute environment", lifespan=running, telemetry=telemetry.FASTAPI_OFF)
 
 
-@app.middleware("http")
-async def write_log(request: Request, call_next):
-    """One line per request. Never the query or the body, because they can hold places."""
-    began = time.perf_counter()
-    reply = await call_next(request)
-    if request.url.path != "/ready":
-        log.info("request_id=%s %s %s %d %.0fms", request.headers.get("x-request-id", "-"), request.method,
-                 request.scope["route"].path if "route" in request.scope else "?", reply.status_code, (time.perf_counter() - began) * 1000)
-    return reply
+telemetry.watch(app, log)
 
 
 @app.exception_handler(psycopg.OperationalError)
@@ -138,9 +133,12 @@ def report(body: Report, user: UserID):
             raise HTTPException(503, "The road map isn't loaded yet. Try again in a minute.")
         if road["metres"] > MAX_ROAD_METRES:
             raise HTTPException(400, "There is no road here that we know. Pick a point on a road.")
-        return db.execute(f"""INSERT INTO incidents (kind, note, road_name, place, reported_by)
+        made = db.execute(f"""INSERT INTO incidents (kind, note, road_name, place, reported_by)
                               VALUES (%(kind)s, %(note)s, %(road)s, {POINT}, %(user)s) RETURNING id, road_name, status""",
                           {**where, "kind": body.kind, "note": body.note.strip(), "road": road["name"] or "Unnamed road", "user": user}).fetchone()
+        # Never the note or the reporter: a message stays in Kafka for days, and every service can read it.
+        store.announce(db, events.REPORTED, {"id": str(made["id"]), "kind": body.kind, "road_name": made["road_name"], **where})
+        return made
 
 
 @app.get("/incidents")
@@ -164,6 +162,9 @@ def decide(incident, user, status, hours=None):
                              WHERE id = %s AND status = 'waiting' RETURNING {SHOWN}, status, ends_at""",
                          (status, user, hours, incident)).fetchone()
         if row:
+            if status == "approved":
+                store.announce(db, events.APPROVED, {"id": str(row["id"]), "ends_at": row["ends_at"].isoformat(),
+                                                     **{k: row[k] for k in ("kind", "road_name", "lat", "lon")}})
             return row
         known = db.execute("SELECT 1 FROM incidents WHERE id = %s", (incident,)).fetchone()
     raise HTTPException(409, "Someone has already decided this one.") if known else HTTPException(404, "There is no such report.")
@@ -179,6 +180,8 @@ def reject(incident: uuid.UUID, user: UserID):
     return decide(incident, user, "rejected")
 
 
+@app.get("/alive")
 @app.get("/ready")
 def ready():
+    """Also ready without the database: place search and the best time to leave then still work, or say why not."""
     return {"ready": True}

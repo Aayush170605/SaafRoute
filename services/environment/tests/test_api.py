@@ -77,11 +77,17 @@ def test_a_report_is_private_until_approved_and_then_ends(full, db):  # noqa: F8
     db.execute("UPDATE incidents SET decided_at = now() - interval '3 hours', ends_at = now() - interval '1 second'")
     assert full.get("/incidents").json() == []
 
+    # The other services are told about both steps, but never what the note says or who wrote it (CP-18).
+    news = db.execute("SELECT topic, data FROM outbox WHERE data->>'id' = %s ORDER BY id", (made.json()["id"],)).fetchall()
+    assert [n["topic"] for n in news] == ["incidents.reported", "incidents.approved"]
+    assert set(news[0]["data"]) == {"id", "kind", "road_name", "lat", "lon"} and set(news[1]["data"]) == {*news[0]["data"], "ends_at"}
 
-def test_a_rejected_report_is_never_shown(full):
+
+def test_a_rejected_report_is_never_shown(full, db):  # noqa: F811
     made = full.post("/reports", headers=RAVI, json=ON_ROAD).json()
     assert full.post(f"/incidents/{made['id']}/reject", headers=REVIEWER).json()["status"] == "rejected"
     assert full.get("/incidents").json() == [] == full.get("/incidents/waiting").json()
+    assert db.execute("SELECT count(*) AS n FROM outbox WHERE topic = 'incidents.approved' AND data->>'id' = %s", (made["id"],)).fetchone()["n"] == 0
     assert full.post(f"/incidents/{uuid.uuid4()}/approve", headers=REVIEWER, json={}).status_code == 404
 
 

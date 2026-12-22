@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/Aayush170605/SaafRoute/services/gateway/api"
 	"github.com/Aayush170605/SaafRoute/services/gateway/auth"
 	"github.com/Aayush170605/SaafRoute/services/gateway/limit"
+	"github.com/Aayush170605/SaafRoute/services/shared/telemetry"
 )
 
 func setting(name, otherwise string) string {
@@ -39,6 +41,9 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	finish := telemetry.Start(ctx, "gateway")
+	defer finish()
+
 	recommendation, err1 := url.Parse(setting("RECOMMENDATION_URL", "http://127.0.0.1:8001"))
 	environment, err2 := url.Parse(setting("ENVIRONMENT_URL", "http://127.0.0.1:8002"))
 	if err := errors.Join(err1, err2); err != nil {
@@ -46,7 +51,10 @@ func run() error {
 	}
 	config := &api.Config{Recommendation: recommendation, Environment: environment, Memory: &limit.Memory{Now: time.Now},
 		Issuer: strings.TrimRight(os.Getenv("OIDC_ISSUER"), "/"), Client: setting("OIDC_CLIENT", "web"), Web: os.Getenv("WEB_DIR"),
-		TestInbox: os.Getenv("TEST_INBOX")}
+		TestInbox: os.Getenv("TEST_INBOX"), PerMinute: api.PerMinute}
+	if most, err := strconv.Atoi(os.Getenv("PER_MINUTE")); err == nil && most > 0 {
+		config.PerMinute = most
+	}
 	if config.Issuer != "" {
 		keys := auth.NewKeys(setting("OIDC_KEYS_URL", config.Issuer+"/protocol/openid-connect/certs"))
 		config.Tokens = auth.NewChecker(config.Issuer, setting("OIDC_AUDIENCE", "saafroute-api"), keys)

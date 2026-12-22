@@ -1,0 +1,62 @@
+# Who may call whom. First nobody may call anything. Then each part names its callers.
+#
+# This matters because recommendation and environment believe the user name that the gateway puts in a request (D20). If any
+# other program could call them, it could pretend to be anyone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: nobody-by-default }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+{{- $rules := list
+  (dict "to" "routing" "ports" (list 50051) "from" (list "recommendation"))
+  (dict "to" "recommendation" "ports" (list 8001) "from" (list "gateway"))
+  (dict "to" "environment" "ports" (list 8002) "from" (list "gateway" "recommendation"))
+  (dict "to" "db" "ports" (list 5432) "from" (list "recommendation" "environment" "environment-worker" "environment-fetch" "keycloak" "agents"))
+  (dict "to" "redis" "ports" (list 6379) "from" (list "gateway" "routing" "environment-worker"))
+  (dict "to" "kafka" "ports" (list 9092) "from" (list "recommendation" "routing" "environment-worker" "kafka" "agents"))
+  (dict "to" "prometheus" "ports" (list 9090) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "grafana"))
+  (dict "to" "jaeger" "ports" (list 4318 16686) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "grafana"))
+  (dict "to" "mailpit" "ports" (list 1025) "from" (list "recommendation" "keycloak"))
+}}
+{{- range $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: to-{{ .to }} }
+spec:
+  podSelector: { matchLabels: { app: {{ .to }} } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: {{ .from | toJson }} }] } }]
+      ports: [{{ range $i, $p := .ports }}{{ if $i }}, {{ end }}{ port: {{ $p }} }{{ end }}]
+{{- end }}
+{{- range $to, $port := dict "gateway" 8000 "keycloak" 8080 "grafana" 3000 "mailpit" 8025 }}
+---
+# People open this one in a browser.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: people-to-{{ $to }} }
+spec:
+  podSelector: { matchLabels: { app: {{ $to }} } }
+  policyTypes: [Ingress]
+  ingress: [{ ports: [{ port: {{ $port }} }] }]
+{{- end }}
+---
+# The agents (Phase 5) read text that strangers wrote, so they get the least. They may find addresses, use Kafka and their
+# own tables, and ask a language model on the internet. They can't reach our other services, so they can't change a road.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: from-agents }
+spec:
+  podSelector: { matchLabels: { app: agents } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: kafka } } }]
+      ports: [{ port: 9092 }]
+    - to: [{ podSelector: { matchLabels: { app: db } } }]
+      ports: [{ port: 5432 }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] } }]
+      ports: [{ port: 443 }]

@@ -76,7 +76,7 @@ func start(t *testing.T) *world {
 	}))
 	t.Cleanup(w.keycloak.Close)
 	w.config = &Config{Recommendation: service("recommendation"), Environment: service("environment"),
-		Tokens: auth.NewChecker(issuer, "saafroute-api", auth.NewKeys(w.keycloak.URL)), Issuer: issuer, Client: "web",
+		Tokens: auth.NewChecker(issuer, "saafroute-api", auth.NewKeys(w.keycloak.URL)), Issuer: issuer, Client: "web", PerMinute: PerMinute,
 		Memory: &limit.Memory{Now: time.Now}, Shared: &limit.Redis{Client: redis.NewClient(&redis.Options{Addr: w.redis.Addr(), MaxRetries: -1})}}
 	w.Server = httptest.NewServer(w.config.Handler())
 	t.Cleanup(w.Close)
@@ -245,7 +245,7 @@ func TestOurServicesHearTheTruthAboutWhoIsAsking(t *testing.T) {
 func TestLimitPerPersonPerMinute(t *testing.T) {
 	w := start(t)
 	ravi, asha := token(good("ravi", "user")), token(good("asha", "user"))
-	for i := range perMinute {
+	for i := range PerMinute {
 		if code, body, _ := w.ask(t, "GET", "/api/places", ravi); code != 200 {
 			t.Fatalf("request %d: %d %s", i+1, code, body)
 		}
@@ -307,7 +307,7 @@ func TestWhenRedisStopsPeopleCanStillPlanButNotSendEmail(t *testing.T) {
 	if code, _, _ := w.ask(t, "POST", "/api/me/send-route", ravi); code != 503 {
 		t.Errorf("email: %d", code)
 	}
-	for range perMinute {
+	for range PerMinute {
 		w.ask(t, "GET", "/api/places", ravi)
 	}
 	if code, _, _ := w.ask(t, "GET", "/api/places", ravi); code != 429 {

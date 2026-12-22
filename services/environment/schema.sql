@@ -58,6 +58,22 @@ CREATE TABLE IF NOT EXISTS places (
     place geometry(Point, 4326) NOT NULL
 );
 
+-- Costs made because of this message. The same message twice then can't make new costs twice.
+ALTER TABLE cost_versions ADD COLUMN IF NOT EXISTS made_for uuid UNIQUE;
+
+-- News for the other services, waiting to be sent to Kafka. It is saved in the same transaction as the change it is about,
+-- so a crash can't leave a change without its news, or news about a change that didn't happen. This is the outbox pattern.
+CREATE TABLE IF NOT EXISTS outbox (
+    id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,      -- the order to send in
+    event uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),       -- how a receiver notices the same message twice
+    topic text NOT NULL,
+    data  jsonb NOT NULL,
+    trace text NOT NULL DEFAULT '',                             -- joins the receiver's work to ours in Grafana
+    made  timestamptz NOT NULL DEFAULT now(),
+    sent  timestamptz                                           -- empty until Kafka has confirmed it
+);
+CREATE INDEX IF NOT EXISTS outbox_waiting ON outbox (id) WHERE sent IS NULL;
+
 -- Problems people report. Only approved ones are shown to others, and never with who reported them.
 CREATE TABLE IF NOT EXISTS incidents (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),

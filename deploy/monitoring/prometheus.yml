@@ -1,0 +1,7 @@
+# Prometheus keeps the numbers: requests, errors, times, cost versions. Our services send theirs every 10 seconds, so there
+# is nothing to collect from here.
+global:
+  evaluation_interval: 15s
+storage:
+  tsdb:
+    out_of_order_time_window: 10m # copies don't send at exactly the same moment
