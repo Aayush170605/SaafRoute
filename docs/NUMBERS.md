@@ -288,13 +288,3 @@ come from Kubernetes (see Phase 4).
 | From "new costs are ready" to using them, with a stand-in for Kafka | 25 to 28 ms |
 | Trip assistant, 12 live questions, Kannada and a refused "close Bellary Road" among them | answered in 0.3 to 0.9 s |
 | When the first language model has no free questions left | the second one answers, nobody notices |
-
-### A year of commuting (`.venv/bin/python presentation/commute_cost.py`), all estimates
-The same 400 random trips as in N3, at most 20% longer. The hours assume two trips on 240 workdays.
-
-| Traffic | Fastest route | On noisy roads | A year | On the quietest route | A year |
-|---|---|---|---|---|---|
-| Usual | 34.3 min | 29.8 min | 238 hours | 21.7 min | 173 hours |
-| Jammed | 38.0 min | 29.2 min | 234 hours | 12.8 min | 102 hours |
-
-Yelahanka to Manyata, usual traffic: fastest 34.0 min with 33.2 on noisy roads, quietest 40.4 min with 19.1 (43% less) and 25% less exhaust fumes.
