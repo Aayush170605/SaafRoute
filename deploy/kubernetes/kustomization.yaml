@@ -7,6 +7,18 @@ resources: [namespace.yaml, storage.yaml, kafka.yaml, keycloak.yaml, watching.ya
 configMapGenerator:
   - name: db-setup
     files: [20-setup.sql=../compose/setup.sql]
+  # The look of our sign-in page. A ConfigMap has no folders, so keycloak.yaml puts each file back in its place.
+  - name: keycloak-theme
+    files:
+      - ../keycloak/theme/saafroute/login/theme.properties
+      - ../keycloak/theme/saafroute/login/messages/messages_en.properties
+      - ../keycloak/theme/saafroute/login/resources/css/saafroute.css
+      - ../keycloak/theme/saafroute/login/resources/css/dm-sans.woff2
+      - ../keycloak/theme/saafroute/login/resources/css/dm-mono.woff2
+      - ../keycloak/theme/saafroute/login/resources/css/OFL.txt
+      - ../keycloak/theme/saafroute/login/resources/js/decode.js
+      - ../keycloak/theme/saafroute/login/resources/img/icon.svg
+      - ../keycloak/theme/saafroute/login/resources/img/favicon.ico
   - name: prometheus
     files: [prometheus.yml=../monitoring/prometheus.yml]
   - name: jaeger

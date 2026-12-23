@@ -3,12 +3,15 @@
     .venv/bin/python deploy/keycloak/setup.py            start.sh runs this
     .venv/bin/python deploy/keycloak/setup.py --demo     also make three demo accounts (only on a laptop)
 
+ADMIN_EMAIL and ADMIN_PASSWORD in .env are the login for Keycloak's own pages: http://localhost:8180
+
 For Google sign-in, put GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env. Google asks for a redirect address. It is:
     http://localhost:8180/realms/saafroute/broker/google/endpoint
 """
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
@@ -42,6 +45,7 @@ def mail_settings():
 def realm_settings():
     return {
         "realm": REALM, "enabled": True, "displayName": "SaafRoute",
+        "loginTheme": "saafroute",              # the look of the sign-in pages, from deploy/keycloak/theme
         "registrationAllowed": True, "registrationEmailAsUsername": True,
         # Both of these send an email. Without a real mail account it would never arrive, and people would be stuck.
         "verifyEmail": real_mail(), "resetPasswordAllowed": real_mail(),
@@ -71,11 +75,15 @@ DEMO = {"ravi@example.com": ["user"], "asha@example.com": ["user"], "reviewer@ex
 DEMO_PASSWORD = "local-only-demo"
 
 
+FIRST_ADMIN = ("admin", "local-only")   # Keycloak makes this one itself when its database is new
+
+
 class Admin:
-    def __init__(self):
+    def __init__(self, name, password):
         reply = requests.post(f"{KEYCLOAK}/realms/master/protocol/openid-connect/token", timeout=20, data={
-            "grant_type": "password", "client_id": "admin-cli", "username": setting("KEYCLOAK_ADMIN", "admin"),
-            "password": setting("KEYCLOAK_ADMIN_PASSWORD", "local-only")})
+            "grant_type": "password", "client_id": "admin-cli", "username": name, "password": password})
+        if reply.status_code in (400, 401) and "invalid_grant" in reply.text:       # its words for a wrong name or password
+            raise PermissionError("Keycloak doesn't know this admin")
         reply.raise_for_status()
         self.web = requests.Session()
         self.web.headers["Authorization"] = "Bearer " + reply.json()["access_token"]
@@ -87,6 +95,29 @@ class Admin:
         if not reply.ok:
             raise SystemExit(f"Keycloak refused {method} {path}: {reply.status_code} {reply.text[:300]}")
         return reply.json() if reply.content else None
+
+
+def open_admin():
+    """Signs in as the admin from .env. The first time that account is missing, so it takes the place of Keycloak's first one."""
+    name, password = setting("ADMIN_EMAIL", FIRST_ADMIN[0]), setting("ADMIN_PASSWORD", FIRST_ADMIN[1])
+    try:
+        return Admin(name, password)
+    except PermissionError:
+        first = Admin(*FIRST_ADMIN)
+    people = "/master/users"
+    find = f"{people}?username={quote(name)}&exact=true"
+    if not first("GET", find):
+        # Without a first and last name, Keycloak would ask for them at the first sign-in
+        first("POST", people, {"username": name, "email": name if "@" in name else None, "emailVerified": True, "enabled": True,
+                               "firstName": "SaafRoute", "lastName": "Admin"})
+    there = f"{people}/{first('GET', find)[0]['id']}"
+    first("PUT", f"{there}/reset-password", {"type": "password", "value": password, "temporary": False})
+    first("POST", f"{there}/role-mappings/realm", [first("GET", "/master/roles/admin")])
+    admin = Admin(name, password)       # only when the new one works, the old one goes
+    if name.lower() != FIRST_ADMIN[0]:
+        for old in admin("GET", f"{people}?username={FIRST_ADMIN[0]}&exact=true"):
+            admin("DELETE", f"{people}/{old['id']}")
+    return admin
 
 
 def stop_waiting_for_email(admin, here):
@@ -104,7 +135,16 @@ def stop_waiting_for_email(admin, here):
 
 
 def main():
-    admin, here = Admin(), f"/{REALM}"
+    here = f"/{REALM}"
+    try:
+        admin = open_admin()
+    except PermissionError:
+        if not requests.get(f"{KEYCLOAK}/realms/{REALM}", timeout=20).ok:
+            raise SystemExit("Keycloak refused the admin login. Check ADMIN_EMAIL and ADMIN_PASSWORD in .env") from None
+        # Everything was set up before, so SaafRoute works. Only new settings can't be written.
+        print("Keycloak refused ADMIN_EMAIL and ADMIN_PASSWORD from .env, so its settings stay as they are. "
+              "Put the earlier ones back, or change the password at http://localhost:8180 first")
+        return
     if admin("GET", here, missing_ok=True):
         admin("PUT", here, realm_settings())
     else:

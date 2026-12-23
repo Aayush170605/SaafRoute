@@ -46,14 +46,22 @@ func run() error {
 
 	recommendation, err1 := url.Parse(setting("RECOMMENDATION_URL", "http://127.0.0.1:8001"))
 	environment, err2 := url.Parse(setting("ENVIRONMENT_URL", "http://127.0.0.1:8002"))
-	if err := errors.Join(err1, err2); err != nil {
+	agents, err3 := url.Parse(setting("AGENTS_URL", "http://127.0.0.1:8004"))
+	if err := errors.Join(err1, err2, err3); err != nil {
 		return err
 	}
-	config := &api.Config{Recommendation: recommendation, Environment: environment, Memory: &limit.Memory{Now: time.Now},
+	config := &api.Config{Recommendation: recommendation, Environment: environment, Agents: agents, Memory: &limit.Memory{Now: time.Now},
 		Issuer: strings.TrimRight(os.Getenv("OIDC_ISSUER"), "/"), Client: setting("OIDC_CLIENT", "web"), Web: os.Getenv("WEB_DIR"),
 		TestInbox: os.Getenv("TEST_INBOX"), PerMinute: api.PerMinute}
 	if most, err := strconv.Atoi(os.Getenv("PER_MINUTE")); err == nil && most > 0 {
 		config.PerMinute = most
+	}
+	if address := os.Getenv("DATABASE_PAGE"); address != "" {
+		page, err := url.Parse(address)
+		if err != nil {
+			return fmt.Errorf("DATABASE_PAGE: %w", err)
+		}
+		config.DatabasePage = page
 	}
 	if config.Issuer != "" {
 		keys := auth.NewKeys(setting("OIDC_KEYS_URL", config.Issuer+"/protocol/openid-connect/certs"))

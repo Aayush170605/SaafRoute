@@ -1,5 +1,5 @@
 # PostgreSQL and Redis, one copy each. A StatefulSet gives a pod the same disk again after a restart.
-# The simple passwords are fine here: nothing outside the cluster can reach these. Never use them on a server.
+# deploy/kind/up.sh makes the passwords, a different one for every service.
 apiVersion: v1
 kind: Service
 metadata: { name: db }
@@ -23,8 +23,8 @@ spec:
         - name: db
           image: imresamu/postgis:18-3.6-alpine
           env:
-            - { name: POSTGRES_PASSWORD, value: local-only }
             - { name: POSTGRES_DB, value: saafroute }
+          envFrom: [{ secretRef: { name: passwords } }] # setup.sql gives them to the users
           ports: [{ containerPort: 5432 }]
           readinessProbe:
             exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, saafroute] }

@@ -29,6 +29,7 @@ spec:
           env:
             - { name: RECOMMENDATION_URL, value: "http://recommendation:8001" }
             - { name: ENVIRONMENT_URL, value: "http://environment:8002" }
+            - { name: AGENTS_URL, value: "http://agents:8004" }
             - { name: REDIS_URL, value: "redis://redis:6379/0" }
             - { name: OIDC_ISSUER, value: "{{ .Values.signInUrl }}" }
             # The same keys, but fetched inside the cluster: "localhost" means something else in here.

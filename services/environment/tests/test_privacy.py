@@ -8,6 +8,7 @@ from services.environment import config
 WATCH = """
 import logging
 from fastapi.testclient import TestClient
+from starlette import testclient
 from opentelemetry import metrics, trace
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -19,7 +20,7 @@ traces.add_span_processor(SimpleSpanProcessor(spans))
 trace.set_tracer_provider(traces)
 metrics.set_meter_provider(MeterProvider(metric_readers=[numbers]))
 from services.environment import api
-logging.getLogger("httpx2").setLevel(logging.WARNING)       # the pretend browser, not our service
+logging.getLogger(testclient.httpx.__name__).setLevel(logging.WARNING)      # the pretend browser, not our service: httpx or httpx2
 with TestClient(api.app, raise_server_exceptions=False) as web:
     web.get("/places?q=secret+home")
     web.get("/places/near?lat=13.0123&lon=77.6123")

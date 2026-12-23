@@ -20,7 +20,7 @@ import (
 const (
 	defaultLimit = 0.30
 	maxLimit     = 1.0
-	maxGap       = 1000.0 // metres from the asked place to our nearest junction
+	maxGap       = 1000.0 // metres from the asked place to our nearest road
 )
 
 type Server struct {
@@ -34,15 +34,15 @@ func bad(format string, a ...any) error { return status.Errorf(codes.InvalidArgu
 
 func (s *Server) FindRoutes(ctx context.Context, q *pb.FindRoutesRequest) (*pb.FindRoutesReply, error) {
 	now := s.Costs.Current() // read once, so the whole answer uses one version
-	start, startGap, err := s.junction("start", q.GetStart())
+	start, err := door("start", q.GetStart(), s.Finder.Graph.Leave)
 	if err != nil {
 		return nil, err
 	}
-	end, endGap, err := s.junction("end", q.GetEnd())
+	end, err := door("end", q.GetEnd(), s.Finder.Graph.Arrive)
 	if err != nil {
 		return nil, err
 	}
-	if start == end {
+	if start.Junction == end.Junction {
 		return nil, bad("the start and end are at the same junction, pick places further apart")
 	}
 	limit := q.GetLimit()
@@ -68,7 +68,7 @@ func (s *Server) FindRoutes(ctx context.Context, q *pb.FindRoutesRequest) (*pb.F
 		return nil, bad("traffic must be quiet, usual or jammed")
 	}
 
-	found, err := s.Finder.Find(ctx, table, start, end, limit)
+	found, err := s.Finder.Find(ctx, table, routes.Trip{Start: start, End: end}, limit)
 	switch {
 	case errors.Is(err, routes.ErrNoRoute):
 		return nil, status.Error(codes.NotFound, err.Error())
@@ -77,7 +77,7 @@ func (s *Server) FindRoutes(ctx context.Context, q *pb.FindRoutesRequest) (*pb.F
 	case err != nil:
 		return nil, status.Error(codes.Unavailable, err.Error())
 	}
-	reply := &pb.FindRoutesReply{Traffic: state, StartGapMetres: startGap, EndGapMetres: endGap,
+	reply := &pb.FindRoutesReply{Traffic: state, StartGapMetres: start.Metres, EndGapMetres: end.Metres,
 		Costs: &pb.CostInfo{Version: now.Version, Created: timestamppb.New(now.Created), Pm25: now.PM25, Pm25Time: now.PM25Time}}
 	for i, r := range found {
 		reply.Routes = append(reply.Routes, s.route(r, i > 0))
@@ -85,23 +85,24 @@ func (s *Server) FindRoutes(ctx context.Context, q *pb.FindRoutesRequest) (*pb.F
 	return reply, nil
 }
 
-func (s *Server) junction(which string, p *pb.Point) (int32, float64, error) {
+// door finds where a trip joins the roads, or says what is wrong with the place.
+func door(which string, p *pb.Point, find func(lat, lon float64) graph.Door) (graph.Door, error) {
 	if p == nil {
-		return 0, 0, bad("%s is missing", which)
+		return graph.Door{}, bad("%s is missing", which)
 	}
 	if !(math.Abs(p.Lat) <= 90) || !(math.Abs(p.Lon) <= 180) { // also catches "not a number"
-		return 0, 0, bad("%s is not a real place", which)
+		return graph.Door{}, bad("%s is not a real place", which)
 	}
-	j, gap := s.Finder.Graph.Nearest(p.Lat, p.Lon)
-	if gap > maxGap {
-		return 0, 0, bad("%s is outside the map area, Hebbal to Yelahanka", which)
+	d := find(p.Lat, p.Lon)
+	if d.Metres > maxGap {
+		return graph.Door{}, bad("%s is outside the map area, Hebbal to Yelahanka", which)
 	}
-	return j, gap, nil
+	return d, nil
 }
 
 func (s *Server) route(r routes.Route, compared bool) *pb.Route {
 	t := r.Totals
-	out := &pb.Route{Label: r.Label, Metres: r.Metres, Totals: &pb.Totals{
+	out := &pb.Route{Tags: r.Tags, Metres: r.Metres, IntoClosed: r.IntoClosed, Via: r.Via, Totals: &pb.Totals{
 		Minutes: t[costs.Minutes], Pm25Low: min(t[costs.PMA], t[costs.PMB]), Pm25High: max(t[costs.PMA], t[costs.PMB]),
 		Soot: t[costs.Soot], Ultrafine: t[costs.Ultrafine], Crashes: t[costs.Crashes], NoisyMinutes: t[costs.Noisy]}}
 	if compared {

@@ -33,12 +33,27 @@ spec:
             - { name: KC_DB, value: postgres }
             - { name: KC_DB_URL, value: "jdbc:postgresql://db:5432/keycloak" }
             - { name: KC_DB_USERNAME, value: keycloak }
-            - { name: KC_DB_PASSWORD, value: local-only }
+            - { name: KC_DB_PASSWORD, valueFrom: { secretKeyRef: { name: passwords, key: KEYCLOAK_PASSWORD } } }
             - { name: KC_HOSTNAME, value: "http://localhost:8180" }
             - { name: KC_HEALTH_ENABLED, value: "true" }
             - { name: JAVA_OPTS_KC_HEAP, value: "-Xms128m -Xmx448m" }
           ports: [{ containerPort: 8080 }]
+          volumeMounts: [{ name: theme, mountPath: /opt/keycloak/themes/saafroute/login, readOnly: true }]
           startupProbe: { httpGet: { path: /health/ready, port: 9000 }, periodSeconds: 5, failureThreshold: 72 }
           readinessProbe: { httpGet: { path: /health/ready, port: 9000 }, periodSeconds: 10, timeoutSeconds: 3 }
           livenessProbe: { httpGet: { path: /health/live, port: 9000 }, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 5 }
           resources: { requests: { cpu: 200m, memory: 700Mi }, limits: { memory: 1Gi } }
+      volumes:
+        - name: theme
+          configMap:
+            name: keycloak-theme
+            items:
+              - { key: theme.properties, path: theme.properties }
+              - { key: messages_en.properties, path: messages/messages_en.properties }
+              - { key: saafroute.css, path: resources/css/saafroute.css }
+              - { key: dm-sans.woff2, path: resources/css/dm-sans.woff2 }
+              - { key: dm-mono.woff2, path: resources/css/dm-mono.woff2 }
+              - { key: OFL.txt, path: resources/css/OFL.txt }
+              - { key: decode.js, path: resources/js/decode.js }
+              - { key: icon.svg, path: resources/img/icon.svg }
+              - { key: favicon.ico, path: resources/img/favicon.ico }

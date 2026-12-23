@@ -52,6 +52,7 @@ const (
 	PerMinute  = 60 // for each person (start value)
 	biggest    = 16 << 10
 	giveUp     = 10 * time.Second
+	thinking   = 25 * time.Second // a language model needs longer
 	needsEmail = true
 )
 
@@ -63,23 +64,27 @@ type rule struct {
 	most   int // allowed each hour, on top of the limit per minute. 0: no extra limit
 	email  bool
 	repeat bool // a POST that changes nothing, so it is safe to send again if a service stops halfway
+	slow   bool // waits for a language model
 }
 
 type Config struct {
-	Recommendation, Environment *url.URL
-	Tokens                      *auth.Checker // nil: signing in is switched off
-	Shared                      limit.Limiter // Redis. nil: count in memory
-	Memory                      *limit.Memory
-	Issuer, Client              string // told to the web page, so it knows where to sign in
-	Web                         string // folder with the finished page. Empty: don't serve it
-	PerMinute                   int    // requests each person may make. The load test needs more than a person does
+	Recommendation, Environment, Agents *url.URL
+	Tokens                              *auth.Checker // nil: signing in is switched off
+	Shared                              limit.Limiter // Redis. nil: count in memory
+	Memory                              *limit.Memory
+	Issuer, Client                      string // told to the web page, so it knows where to sign in
+	Web                                 string // folder with the finished page. Empty: don't serve it
+	PerMinute                           int    // requests each person may make. The load test needs more than a person does
 	// TestInbox is set only when no email can reach a real person: a test program catches them all, and this is its
 	// address. Then an unconfirmed address is safe to "send" to. Empty: email is real, so addresses must be confirmed.
 	TestInbox string
+	// DatabasePage is a ready-made program that shows our tables and can only read them. start.sh sets it on a laptop. nil: there is
+	// no such page. Never set it on a public server.
+	DatabasePage *url.URL
 }
 
 func (c *Config) rules() []rule {
-	r, e := c.Recommendation, c.Environment
+	r, e, a := c.Recommendation, c.Environment, c.Agents
 	return []rule{
 		{call: "POST /api/routes", who: anyone, to: r, repeat: true},
 		{call: "GET /api/me/preferences", who: member, to: r},
@@ -92,14 +97,18 @@ func (c *Config) rules() []rule {
 		{call: "GET /api/incidents/waiting", who: reviewer, to: e},
 		{call: "POST /api/incidents/{id}/approve", who: reviewer, to: e},
 		{call: "POST /api/incidents/{id}/reject", who: reviewer, to: e},
-		{call: "POST /api/assistant", who: member, to: nil}, // Phase 5
+		{call: "POST /api/incidents/{id}/end", who: reviewer, to: e},
+		// The free plan of the language model allows 100 questions a day for everyone together
+		{call: "POST /api/assistant", who: member, to: a, most: 20, slow: true},
+		{call: "POST /api/notices", who: reviewer, to: a, most: 20},
+		{call: "GET /api/notices", who: reviewer, to: a},
 	}
 }
 
 // Handler builds the whole gateway.
 func (c *Config) Handler() http.Handler {
 	mux := http.NewServeMux()
-	proxies := map[*url.URL]*httputil.ReverseProxy{c.Recommendation: proxy(c.Recommendation), c.Environment: proxy(c.Environment)}
+	proxies := map[*url.URL]*httputil.ReverseProxy{c.Recommendation: proxy(c.Recommendation), c.Environment: proxy(c.Environment), c.Agents: proxy(c.Agents)}
 	for _, r := range c.rules() {
 		mux.Handle(r.call, c.guard(r, proxies[r.to]))
 	}
@@ -107,6 +116,9 @@ func (c *Config) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ready", c.ready)
 	mux.HandleFunc("GET /api/alive", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]bool{"alive": true}) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { refuse(w, 404, "There is nothing here.") })
+	if c.DatabasePage != nil {
+		mux.Handle("/database/", tables(c.DatabasePage))
+	}
 	if c.Web != "" {
 		mux.Handle("/", page(c.Web))
 	}
@@ -170,22 +182,19 @@ func (c *Config) guard(r rule, next http.Handler) http.Handler {
 		if r.most > 0 && !c.allow(w, q, strings.ReplaceAll(r.call, " ", ":")+":"+user.ID, r.most, time.Hour, true) {
 			return
 		}
-		if r.to == nil {
-			refuse(w, 501, "The trip assistant isn't built yet.")
-			return
-		}
 		if user != nil {
 			ctx = context.WithValue(ctx, userKey, user.ID)
 		}
-		ctx, cancel := context.WithTimeout(ctx, giveUp)
+		patience := giveUp
+		if r.slow {
+			patience = thinking
+		}
+		ctx, cancel := context.WithTimeout(ctx, patience)
 		defer cancel()
 		if r.repeat {
 			ctx = context.WithValue(ctx, repeatKey, true)
 		}
-		name := "ask environment"
-		if r.to == c.Recommendation {
-			name = "ask recommendation"
-		}
+		name := map[*url.URL]string{c.Recommendation: "ask recommendation", c.Environment: "ask environment", c.Agents: "ask agents"}[r.to]
 		ctx, asking := step(ctx, name, trace.SpanKindClient)
 		defer asking.End()
 		q = q.WithContext(ctx)
@@ -283,6 +292,16 @@ func proxy(to *url.URL) *httputil.ReverseProxy {
 		},
 		ErrorHandler: unreadable,
 	}
+}
+
+// tables passes /database on to the program that shows our tables. That program asks for the admin's name and password, so they
+// go through here unchanged.
+func tables(to *url.URL) http.Handler {
+	next := &httputil.ReverseProxy{Transport: line, Rewrite: func(p *httputil.ProxyRequest) { p.SetURL(to) }, ErrorHandler: unreadable}
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Cache-Control", "no-store") // rows can be personal
+		next.ServeHTTP(w, q)
+	})
 }
 
 // unreadable answers when the request couldn't be read, or the service behind us didn't answer.

@@ -30,9 +30,10 @@ def save_roads(db, map_id, edges, crash_risk, noisy, spots):
             return False
         db.execute("DELETE FROM roads")
         with db.cursor().copy("COPY roads (map_id, road_id, name, kind, metres, crashes_per_year, noisy, line) FROM STDIN") as copy:
-            for i, (name, kind, metres, line) in enumerate(zip(edges["name"].fillna(""), edges["road_type"],
-                                                               edges["length"], edges.geometry)):
-                copy.write_row((map_id, i, name, kind, metres, float(crash_risk[i]), bool(noisy[i]), f"SRID=4326;{line.wkt}"))
+            for i, (name, kind, metres, line, lane) in enumerate(zip(edges["name"].fillna(""), edges["road_type"], edges["length"],
+                                                                     edges.geometry, edges["lane"])):
+                if lane == 0:       # nobody reports a problem on a private lane
+                    copy.write_row((map_id, i, name, kind, metres, float(crash_risk[i]), bool(noisy[i]), f"SRID=4326;{line.wkt}"))
         db.execute("DELETE FROM blackspots")
         for s in spots:
             db.execute("""INSERT INTO blackspots (road_name, crashes, deaths, first_year, last_year, source, place)
@@ -75,13 +76,20 @@ def newest_reading(db, station):
     return {"pm25": row[0], "time": row[1].isoformat()} if row else None
 
 
+def save_forecast(db, ahead):
+    """Only the newest one is kept"""
+    with db.transaction():
+        db.execute("""INSERT INTO air_forecast (only_row, made, hours) VALUES (true, now(), %s)
+                      ON CONFLICT (only_row) DO UPDATE SET made = excluded.made, hours = excluded.hours""", (json.dumps(ahead),))
+
+
 def save_version(db, facts, made_for=None):
     """Write down that this version exists, and announce it. The costs must already be in Redis."""
     with db.transaction():
         db.execute("""INSERT INTO cost_versions (version, created, map_id, pm25, pm25_measured_at, sources, made_for)
                       VALUES (%s, %s, %s, %s, %s, %s, %s)""",
                    (facts["version"], facts["created"], facts["map_id"], facts["pm25"], facts["pm25_time"] or None,
-                    json.dumps(facts["sources"]), made_for))
+                    json.dumps({**facts["sources"], "problems": facts["problems"]}), made_for))
         announce(db, events.COSTS, {"version": facts["version"]})
 
 

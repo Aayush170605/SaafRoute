@@ -28,7 +28,7 @@ message FindRoutesReply {
   repeated Route routes = 1;  // the fastest is first
   CostInfo costs = 2;
   string traffic = 3;         // the traffic state that was used
-  double start_gap_metres = 4;  // from the asked place to the nearest junction
+  double start_gap_metres = 4;  // from the asked place to the nearest road
   double end_gap_metres = 5;
 }
 
@@ -41,13 +41,17 @@ message CostInfo {
 }
 
 message Route {
-  string label = 1;
+  reserved 1;  // was a label. Now there are tags
+  reserved "label";
   double metres = 2;
   Totals totals = 3;
   Change change = 4;                // empty for the fastest route
   repeated sint32 line_lat = 5;     // the shape, in millionths of a degree
   repeated sint32 line_lon = 6;
   repeated Point stops = 7;         // for a Google Maps link
+  repeated string tags = 8;         // fastest, shortest, quietest, cleanest. Every tag is on exactly one route
+  bool into_closed = 9;             // a map app may drive into a road that we know is closed, and no stop prevents it
+  repeated string via = 10;         // the one or two named roads with the most of this route, in driving order
 }
 
 // Everything except metres is an estimate.

@@ -46,7 +46,7 @@ fi
 
 # 4. Our images. The version is the image's own fingerprint, so only a service that changed is restarted.
 VERSIONS=() IMAGES=()
-for service in gateway routing recommendation environment; do
+for service in gateway routing recommendation environment agents; do
   echo "Building $service"
   # Without "provenance" the image is one plain file, which is what kind can load.
   docker build --quiet --provenance=false -f "services/$service/Dockerfile" -t "saafroute/$service:local" . >/dev/null
@@ -71,6 +71,11 @@ from_env() { # names to take. Removes quotes around a value, and skips empty one
 }
 secret() { kube create secret generic "$1" --from-env-file=/dev/stdin --dry-run=client -o yaml | kube apply --server-side --force-conflicts -f - >/dev/null; }
 from_env OPENAQ_API_KEY | secret openaq
+from_env 'GROQ_API_KEY|INCIDENT_MODEL|ASSISTANT_MODEL' | secret model
+# A different database password for every service, made once. PostgreSQL waits until they are here.
+if ! kube get secret passwords >/dev/null 2>&1; then
+  for who in POSTGRES ENVIRONMENT RECOMMENDATION AGENTS KEYCLOAK; do printf '%s_PASSWORD=%s\n' "$who" "$(openssl rand -hex 24)"; done | secret passwords
+fi
 INBOX=""
 if [ -n "$(from_env SMTP_HOST)" ]; then
   from_env 'SMTP_HOST|SMTP_PORT|SMTP_USER|SMTP_PASSWORD|SMTP_FROM' | secret mail
@@ -87,7 +92,7 @@ done
 echo "Starting our services"
 helm upgrade --install saafroute deploy/helm/saafroute --kube-context "kind-$CLUSTER" --namespace saafroute \
   "${VERSIONS[@]}" --set-string "testInbox=$INBOX" >/dev/null
-for part in environment-worker routing recommendation gateway environment; do
+for part in environment-worker routing recommendation gateway environment for-agents agents agents-worker; do
   kube rollout status "deployment/$part" --timeout=10m
 done
 kube create job --from=cronjob/environment-fetch "first-look-$(date +%s)" >/dev/null    # don't wait an hour for the first air reading

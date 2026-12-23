@@ -1,0 +1,101 @@
+{
+ "what": "Average error of PM2.5 at Hebbal, in micrograms per cubic metre",
+ "learned_from": "2024-01-01 to 2026-05-31",
+ "tested_on": "2026-06-01 to 2026-12-16",
+ "test_guesses": 43079,
+ "settings": {
+  "max_depth": 8,
+  "eta": 0.1
+ },
+ "trees": 158,
+ "error_on_may": 7.26,
+ "average_pm25_in_test": 22.7,
+ "error_by_hours_ahead": {
+  "1": {
+   "XGBoost": 4.11,
+   "same as now": 3.94,
+   "same hour yesterday": 9.13,
+   "usual for month and hour": 10.63
+  },
+  "2": {
+   "XGBoost": 5.22,
+   "same as now": 6.14,
+   "same hour yesterday": 9.18,
+   "usual for month and hour": 10.67
+  },
+  "3": {
+   "XGBoost": 5.93,
+   "same as now": 7.61,
+   "same hour yesterday": 9.19,
+   "usual for month and hour": 10.69
+  },
+  "4": {
+   "XGBoost": 6.44,
+   "same as now": 8.69,
+   "same hour yesterday": 9.2,
+   "usual for month and hour": 10.7
+  },
+  "5": {
+   "XGBoost": 6.76,
+   "same as now": 9.4,
+   "same hour yesterday": 9.19,
+   "usual for month and hour": 10.71
+  },
+  "6": {
+   "XGBoost": 7.01,
+   "same as now": 9.88,
+   "same hour yesterday": 9.15,
+   "usual for month and hour": 10.71
+  },
+  "7": {
+   "XGBoost": 7.25,
+   "same as now": 10.11,
+   "same hour yesterday": 9.13,
+   "usual for month and hour": 10.71
+  },
+  "8": {
+   "XGBoost": 7.41,
+   "same as now": 10.12,
+   "same hour yesterday": 9.12,
+   "usual for month and hour": 10.71
+  },
+  "9": {
+   "XGBoost": 7.54,
+   "same as now": 10.08,
+   "same hour yesterday": 9.14,
+   "usual for month and hour": 10.72
+  },
+  "10": {
+   "XGBoost": 7.64,
+   "same as now": 9.96,
+   "same hour yesterday": 9.13,
+   "usual for month and hour": 10.72
+  },
+  "11": {
+   "XGBoost": 7.75,
+   "same as now": 9.85,
+   "same hour yesterday": 9.12,
+   "usual for month and hour": 10.73
+  },
+  "12": {
+   "XGBoost": 7.91,
+   "same as now": 9.84,
+   "same hour yesterday": 9.12,
+   "usual for month and hour": 10.72
+  }
+ },
+ "use_model_for_hours_ahead": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12
+ ]
+}

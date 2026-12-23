@@ -4,6 +4,7 @@ images: # the version of each image. up.sh uses the image's own fingerprint, so 
   routing: local
   recommendation: local
   environment: local
+  agents: local
 
 webUrl: http://localhost:8000 # where people open SaafRoute
 signInUrl: http://localhost:8180/realms/saafroute # as the browser sees it

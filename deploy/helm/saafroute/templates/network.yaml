@@ -12,11 +12,13 @@ spec:
   (dict "to" "routing" "ports" (list 50051) "from" (list "recommendation"))
   (dict "to" "recommendation" "ports" (list 8001) "from" (list "gateway"))
   (dict "to" "environment" "ports" (list 8002) "from" (list "gateway" "recommendation"))
-  (dict "to" "db" "ports" (list 5432) "from" (list "recommendation" "environment" "environment-worker" "environment-fetch" "keycloak" "agents"))
+  (dict "to" "agents" "ports" (list 8004) "from" (list "gateway"))
+  (dict "to" "for-agents" "ports" (list 8003) "from" (list "agents-worker"))
+  (dict "to" "db" "ports" (list 5432) "from" (list "recommendation" "environment" "environment-worker" "environment-fetch" "for-agents" "agents" "agents-worker" "keycloak"))
   (dict "to" "redis" "ports" (list 6379) "from" (list "gateway" "routing" "environment-worker"))
-  (dict "to" "kafka" "ports" (list 9092) "from" (list "recommendation" "routing" "environment-worker" "kafka" "agents"))
-  (dict "to" "prometheus" "ports" (list 9090) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "grafana"))
-  (dict "to" "jaeger" "ports" (list 4318 16686) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "grafana"))
+  (dict "to" "kafka" "ports" (list 9092) "from" (list "recommendation" "routing" "environment-worker" "kafka"))
+  (dict "to" "prometheus" "ports" (list 9090) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "for-agents" "agents" "agents-worker" "grafana"))
+  (dict "to" "jaeger" "ports" (list 4318 16686) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "for-agents" "agents" "agents-worker" "grafana"))
   (dict "to" "mailpit" "ports" (list 1025) "from" (list "recommendation" "keycloak"))
 }}
 {{- range $rules }}
@@ -43,20 +45,28 @@ spec:
   ingress: [{ ports: [{ port: {{ $port }} }] }]
 {{- end }}
 ---
-# The agents (Phase 5) read text that strangers wrote, so they get the least. They may find addresses, use Kafka and their
-# own tables, and ask a language model on the internet. They can't reach our other services, so they can't change a road.
+# The agents read text that strangers wrote, so they get the least. Each may find addresses, use its own tables, send traces and
+# ask a language model on the internet. Besides that, the worker reaches the small door where it can look and propose, and the
+# trip assistant reaches the public API, like any visitor. Neither can reach a place where a road gets approved.
+{{- range $who, $to := dict "agents" (dict "app" "gateway" "port" 8000) "agents-worker" (dict "app" "for-agents" "port" 8003) }}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: from-agents }
+metadata: { name: from-{{ $who }} }
 spec:
-  podSelector: { matchLabels: { app: agents } }
+  podSelector: { matchLabels: { app: {{ $who }} } }
   policyTypes: [Egress]
   egress:
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
       ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
-    - to: [{ podSelector: { matchLabels: { app: kafka } } }]
-      ports: [{ port: 9092 }]
+    - to: [{ podSelector: { matchLabels: { app: {{ $to.app }} } } }]
+      ports: [{ port: {{ $to.port }} }]
     - to: [{ podSelector: { matchLabels: { app: db } } }]
       ports: [{ port: 5432 }]
+    - to: [{ podSelector: { matchLabels: { app: prometheus } } }]
+      ports: [{ port: 9090 }]
+    - to: [{ podSelector: { matchLabels: { app: jaeger } } }]
+      ports: [{ port: 4318 }]
     - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] } }]
       ports: [{ port: 443 }]
+{{- end }}

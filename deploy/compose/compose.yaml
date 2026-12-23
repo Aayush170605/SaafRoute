@@ -20,10 +20,23 @@ services:
     image: imresamu/postgis:18-3.6-alpine
     environment:
       PGPASSWORD: local-only
-    command: psql -h db -U postgres -d saafroute -v ON_ERROR_STOP=1 -q -f /setup.sql
-    volumes: ["./setup.sql:/setup.sql:ro"]
+    command: psql -h db -U postgres -d saafroute -v ON_ERROR_STOP=1 -q -f /setup.sql -f /viewer.sql
+    volumes: ["./setup.sql:/setup.sql:ro", "./viewer.sql:/viewer.sql:ro"]
     depends_on:
       db: { condition: service_healthy }
+
+  # Shows our tables in the browser, at http://localhost:8000/database: the gateway passes that address on to here.
+  # It can only read. Name and password are ADMIN_EMAIL and ADMIN_PASSWORD from .env, which start.sh hands over.
+  database-page:
+    image: sosedoff/pgweb:0.17.0
+    command: --prefix=database --readonly --lock-session --no-ssh --skip-open --query-timeout=15
+    environment:
+      PGWEB_DATABASE_URL: postgres://viewer:local-only@db:5432/saafroute?sslmode=disable
+      PGWEB_AUTH_USER: ${ADMIN_EMAIL:-admin}
+      PGWEB_AUTH_PASS: ${ADMIN_PASSWORD:-local-only}
+    ports: ["127.0.0.1:8281:8081"]           # for the gateway. It asks for the same password here
+    depends_on:
+      db-setup: { condition: service_completed_successfully }
 
   redis:
     image: redis:8.4-alpine
@@ -35,6 +48,7 @@ services:
       retries: 20
 
   # Sign-in. deploy/keycloak/setup.py fills in our settings. Admin page: http://localhost:8180
+  # The admin below is only the first one. setup.py puts ADMIN_EMAIL from .env in its place.
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
     command: start-dev
@@ -48,6 +62,7 @@ services:
       KC_HOSTNAME: http://localhost:8180
       KC_HEALTH_ENABLED: "true"
     ports: ["127.0.0.1:8180:8080"]
+    volumes: ["../keycloak/theme/saafroute:/opt/keycloak/themes/saafroute:ro"] # the look of our sign-in page
     depends_on:
       db-setup: { condition: service_completed_successfully }
     healthcheck:
@@ -117,7 +132,7 @@ services:
     volumes: ["../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
 
   jaeger:
-    image: jaegertracing/jaeger:2.23.0
+    image: jaegertracing/jaeger:2.20.0   # not newer: from 2.21 on it no longer answers what Grafana asks (/api/services)
     command: --config /etc/jaeger/saafroute.yml
     ports: ["127.0.0.1:14318:4318"]
     volumes: ["../monitoring/jaeger.yml:/etc/jaeger/saafroute.yml:ro"]

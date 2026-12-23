@@ -155,7 +155,7 @@ type FindRoutesReply struct {
 	Routes         []*Route               `protobuf:"bytes,1,rep,name=routes,proto3" json:"routes,omitempty"` // the fastest is first
 	Costs          *CostInfo              `protobuf:"bytes,2,opt,name=costs,proto3" json:"costs,omitempty"`
 	Traffic        string                 `protobuf:"bytes,3,opt,name=traffic,proto3" json:"traffic,omitempty"`                                         // the traffic state that was used
-	StartGapMetres float64                `protobuf:"fixed64,4,opt,name=start_gap_metres,json=startGapMetres,proto3" json:"start_gap_metres,omitempty"` // from the asked place to the nearest junction
+	StartGapMetres float64                `protobuf:"fixed64,4,opt,name=start_gap_metres,json=startGapMetres,proto3" json:"start_gap_metres,omitempty"` // from the asked place to the nearest road
 	EndGapMetres   float64                `protobuf:"fixed64,5,opt,name=end_gap_metres,json=endGapMetres,proto3" json:"end_gap_metres,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -297,13 +297,15 @@ func (x *CostInfo) GetPm25Time() string {
 
 type Route struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	Metres        float64                `protobuf:"fixed64,2,opt,name=metres,proto3" json:"metres,omitempty"`
 	Totals        *Totals                `protobuf:"bytes,3,opt,name=totals,proto3" json:"totals,omitempty"`
 	Change        *Change                `protobuf:"bytes,4,opt,name=change,proto3" json:"change,omitempty"`                            // empty for the fastest route
 	LineLat       []int32                `protobuf:"zigzag32,5,rep,packed,name=line_lat,json=lineLat,proto3" json:"line_lat,omitempty"` // the shape, in millionths of a degree
 	LineLon       []int32                `protobuf:"zigzag32,6,rep,packed,name=line_lon,json=lineLon,proto3" json:"line_lon,omitempty"`
-	Stops         []*Point               `protobuf:"bytes,7,rep,name=stops,proto3" json:"stops,omitempty"` // for a Google Maps link
+	Stops         []*Point               `protobuf:"bytes,7,rep,name=stops,proto3" json:"stops,omitempty"`                              // for a Google Maps link
+	Tags          []string               `protobuf:"bytes,8,rep,name=tags,proto3" json:"tags,omitempty"`                                // fastest, shortest, quietest, cleanest. Every tag is on exactly one route
+	IntoClosed    bool                   `protobuf:"varint,9,opt,name=into_closed,json=intoClosed,proto3" json:"into_closed,omitempty"` // a map app may drive into a road that we know is closed, and no stop prevents it
+	Via           []string               `protobuf:"bytes,10,rep,name=via,proto3" json:"via,omitempty"`                                 // the one or two named roads with the most of this route, in driving order
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -336,13 +338,6 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
 	return file_routing_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *Route) GetLabel() string {
-	if x != nil {
-		return x.Label
-	}
-	return ""
 }
 
 func (x *Route) GetMetres() float64 {
@@ -383,6 +378,27 @@ func (x *Route) GetLineLon() []int32 {
 func (x *Route) GetStops() []*Point {
 	if x != nil {
 		return x.Stops
+	}
+	return nil
+}
+
+func (x *Route) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *Route) GetIntoClosed() bool {
+	if x != nil {
+		return x.IntoClosed
+	}
+	return false
+}
+
+func (x *Route) GetVia() []string {
+	if x != nil {
+		return x.Via
 	}
 	return nil
 }
@@ -597,15 +613,19 @@ const file_routing_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\x124\n" +
 	"\acreated\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x12\n" +
 	"\x04pm25\x18\x03 \x01(\x01R\x04pm25\x12\x1b\n" +
-	"\tpm25_time\x18\x04 \x01(\tR\bpm25Time\"\x8a\x02\n" +
-	"\x05Route\x12\x14\n" +
-	"\x05label\x18\x01 \x01(\tR\x05label\x12\x16\n" +
+	"\tpm25_time\x18\x04 \x01(\tR\bpm25Time\"\xc8\x02\n" +
+	"\x05Route\x12\x16\n" +
 	"\x06metres\x18\x02 \x01(\x01R\x06metres\x124\n" +
 	"\x06totals\x18\x03 \x01(\v2\x1c.saafroute.routing.v1.TotalsR\x06totals\x124\n" +
 	"\x06change\x18\x04 \x01(\v2\x1c.saafroute.routing.v1.ChangeR\x06change\x12\x19\n" +
 	"\bline_lat\x18\x05 \x03(\x11R\alineLat\x12\x19\n" +
 	"\bline_lon\x18\x06 \x03(\x11R\alineLon\x121\n" +
-	"\x05stops\x18\a \x03(\v2\x1b.saafroute.routing.v1.PointR\x05stops\"\xcb\x01\n" +
+	"\x05stops\x18\a \x03(\v2\x1b.saafroute.routing.v1.PointR\x05stops\x12\x12\n" +
+	"\x04tags\x18\b \x03(\tR\x04tags\x12\x1f\n" +
+	"\vinto_closed\x18\t \x01(\bR\n" +
+	"intoClosed\x12\x10\n" +
+	"\x03via\x18\n" +
+	" \x03(\tR\x03viaJ\x04\b\x01\x10\x02R\x05label\"\xcb\x01\n" +
 	"\x06Totals\x12\x18\n" +
 	"\aminutes\x18\x01 \x01(\x01R\aminutes\x12\x19\n" +
 	"\bpm25_low\x18\x02 \x01(\x01R\apm25Low\x12\x1b\n" +

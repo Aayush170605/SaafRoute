@@ -27,7 +27,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 
 from services.shared import events, telemetry
 
-from . import air, build, config, costs, export_map, fetch, pack, places, store
+from . import air, build, config, costs, export_map, fetch, incidents, pack, places, store
 
 log = logging.getLogger("environment")
 COSTS_FILE = config.RAW / "costs.bin"
@@ -82,7 +82,7 @@ class Worker:
         if save_files:
             write_safely(export_map.FILE, data)
         self.map_id = pack.unpack(pack.MAP, data)[0]["map_id"]
-        self.last_version, self.last_costs = 0, None
+        self.last_version, self.last_costs, self.problems = 0, None, []
 
     def prepare_database(self):
         """Make the tables and store the road map. Does nothing if they are already there."""
@@ -101,8 +101,9 @@ class Worker:
         The order matters: first the costs, then the news about them. So nobody hears of costs that aren't there.
         """
         with telemetry.step("make road costs"):
+            problems = self.problems_now() if self.pool else []
             version = max(int(time.time()), self.last_version + 1)      # always goes up, even after a restart
-            data = costs.make(self.road_map, self.order, self.map_id, self.speeds, reading or {}, version)
+            data = costs.make(self.road_map, self.order, self.map_id, self.speeds, reading or {}, version, problems)
             self.last_version, self.last_costs = version, data
             if self.save_files:
                 write_safely(COSTS_FILE, data)
@@ -112,11 +113,27 @@ class Worker:
             if self.pool:
                 with self.pool.connection() as db:
                     store.save_version(db, facts, made_for)
-        log.info("costs version %s, PM2.5 %s from %s", version, facts["pm25"], facts["pm25_time"] or "the yearly average")
+            self.problems = problems                    # only now: if something above failed, the next round tries again
+        log.info("costs version %s, PM2.5 %s from %s, %s road problems", version, facts["pm25"], facts["pm25_time"] or "the yearly average", len(problems))
 
     def newest_reading(self):
         with self.pool.connection() as db:
             return store.newest_reading(db, air.STATION)
+
+    # --- Road problems ---
+    def problems_now(self):
+        with self.pool.connection() as db:
+            return incidents.in_force(db)
+
+    def on_problems(self):
+        """A problem was approved, has started or has ended. All three look the same from here: the list is different.
+
+        That is simpler than a message for each of them, and it can't miss an end while we were away. -> True if there are new costs
+        """
+        if self.problems_now() == self.problems:
+            return False
+        self.make_costs(self.newest_reading())
+        return True
 
     # --- One message ---
     def on_reading(self, event):
@@ -190,6 +207,7 @@ def listen(worker, brokers, stop, fetch_here=True, heartbeat=None):
             if not started:
                 worker.make_costs(worker.newest_reading())              # don't wait for the next reading
                 started = True
+            worker.on_problems()                                        # every round, so about once a second
             if time.monotonic() >= next_check:
                 worker.keep_redis_filled()
                 next_check = time.monotonic() + CHECK_REDIS

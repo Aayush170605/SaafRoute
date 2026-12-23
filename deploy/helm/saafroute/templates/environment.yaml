@@ -1,7 +1,8 @@
-# Three programs from one image: the web API (places, best time, reports), the worker that makes road costs, and the
-# hourly look for a new air reading. If all of them stop, routes keep working with the costs that routing already has.
+# Four programs from one image: the web API (places, best time, reports), the small door for the agents, the worker that
+# makes road costs, and the hourly look for a new air reading. If all of them stop, routes keep working with the costs that routing already has.
 {{- define "saafroute.environment-settings" -}}
-- { name: DATABASE_URL, value: "postgresql://environment:local-only@db:5432/saafroute" }
+- { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: passwords, key: ENVIRONMENT_PASSWORD } } }
+- { name: DATABASE_URL, value: "postgresql://environment:$(DB_PASSWORD)@db:5432/saafroute" }
 - { name: KAFKA_BROKERS, value: "kafka:9092" }
 - { name: DATA_DIR, value: /road-data }
 {{- end }}
@@ -36,6 +37,43 @@ spec:
           startupProbe: { httpGet: { path: /ready, port: 8002 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 60 }
           readinessProbe: { httpGet: { path: /alive, port: 8002 }, periodSeconds: 3, timeoutSeconds: 3 }
           livenessProbe: { httpGet: { path: /alive, port: 8002 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts:
+            - { name: road-data, mountPath: /road-data, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: road-data, persistentVolumeClaim: { claimName: road-data, readOnly: true } }
+        - { name: tmp, emptyDir: {} }
+---
+# The only part of this service that the agents can call. It can look and propose, but not approve.
+apiVersion: v1
+kind: Service
+metadata: { name: for-agents }
+spec:
+  selector: { app: for-agents }
+  ports: [{ port: 8003 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: for-agents }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: for-agents } }
+  template:
+    metadata: { labels: { app: for-agents } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      containers:
+        - name: for-agents
+          image: saafroute/environment:{{ .Values.images.environment }}
+          command: [uvicorn, "services.environment.for_agents:app", --host, 0.0.0.0, --port, "8003", --log-level, warning, --no-access-log]
+          {{- include "saafroute.container" . | nindent 10 }}
+          env:
+            {{- include "saafroute.environment-settings" . | nindent 12 }}
+            {{- include "saafroute.watching" . | nindent 12 }}
+          ports: [{ containerPort: 8003 }]
+          startupProbe: { httpGet: { path: /alive, port: 8003 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 60 }
+          livenessProbe: { httpGet: { path: /alive, port: 8003 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
           resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
           volumeMounts:
             - { name: road-data, mountPath: /road-data, readOnly: true }
@@ -109,6 +147,6 @@ spec:
                 - name: OPENAQ_API_KEY
                   valueFrom: { secretKeyRef: { name: openaq, key: OPENAQ_API_KEY, optional: true } }
                 {{- include "saafroute.watching" . | nindent 16 }}
-              resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+              resources: { requests: { cpu: 50m, memory: 160Mi }, limits: { memory: 400Mi } }
               volumeMounts: [{ name: tmp, mountPath: /tmp }]
           volumes: [{ name: tmp, emptyDir: {} }]

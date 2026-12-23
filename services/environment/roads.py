@@ -75,5 +75,5 @@ def build():
         "ends_at_signal": table["v"].map(nodes["signal"].eq(True)),
     }, geometry=table.geometry, crs=4326)
     edges["beside_major"] = beside_major(edges)
-    junctions = nodes[["y", "x", "geometry"]].reset_index()
+    junctions = nodes[["y", "x"]].reset_index()
     return junctions, edges

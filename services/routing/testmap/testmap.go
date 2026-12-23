@@ -7,6 +7,7 @@ import (
 	"compress/gzip"
 	_ "embed"
 	"io"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/Aayush170605/SaafRoute/services/routing/graph"
@@ -35,4 +36,10 @@ func Load(t testing.TB) *graph.Graph {
 		t.Fatal(err)
 	}
 	return g
+}
+
+// Place is a random point on a road or on a private lane.
+func Place(g *graph.Graph, rng *rand.Rand) (lat, lon float64) {
+	p := g.Middle(int32(rng.IntN(g.Roads())))
+	return p.Lat, p.Lon
 }

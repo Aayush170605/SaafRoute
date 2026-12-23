@@ -10,6 +10,7 @@ import pytest
 from prototype import trips
 from services.environment import build, config
 from services.environment.roadmap import random_trips
+from services.recommendation import tags
 
 GO = shutil.which("go") or "/opt/homebrew/bin/go"
 READY = (config.RAW / "costs.bin").exists() and (config.RAW / "roadmap.bin").exists() and os.path.exists(GO)
@@ -25,7 +26,8 @@ def web(tmp_path_factory):
         s.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{s.getsockname()[1]}"
     os.environ["ROUTING_ADDR"] = address
-    running = subprocess.Popen([program], cwd=config.ROOT, env={"ROUTING_ADDR": address, "PATH": os.environ["PATH"]}, stderr=subprocess.DEVNULL)
+    settings = {"ROUTING_ADDR": address, "MAP_FILE": str(config.RAW / "roadmap.bin"), "COSTS_FILE": str(config.RAW / "costs.bin"), "PATH": os.environ["PATH"]}
+    running = subprocess.Popen([program], cwd=config.ROOT, env=settings, stderr=subprocess.DEVNULL)
     from services.recommendation.app import app
     try:
         with TestClient(app) as client:
@@ -52,19 +54,23 @@ def test_go_gives_the_same_fastest_routes_as_phase_1(web):
             ours = road_map.totals(road_map.cheapest(a, b, costs["minutes"]), costs)
             ends = [road_map.edges.geometry.iloc[int((road_map.start == j).argmax())].coords[0] for j in (a, b)]
             reply = web.post("/routes", json={"start": place(ends[0][::-1]), "end": place(ends[1][::-1]), "traffic": traffic})
-            fastest = reply.json()["routes"][0]
+            [fastest] = [r for r in reply.json()["routes"] if "fastest" in r["tags"]]
             assert fastest["minutes"] == pytest.approx(ours["minutes"], abs=0.06)
             assert fastest["km"] == pytest.approx(ours["km"], abs=0.06)
 
 
-def test_a_normal_trip(web):
+@pytest.mark.parametrize("wish", tags.TAGS)
+def test_a_normal_trip(web, wish):
     trip = {"start": place(trips.PLACES["Yelahanka"]), "end": place(trips.PLACES["Manyata Tech Park"]), "traffic": "usual"}
-    answer = web.post("/routes", json=trip).json()
-    assert 2 <= len(answer["routes"]) <= 5 and 0 <= answer["recommended"] < len(answer["routes"])
-    assert len({r["label"] for r in answer["routes"]}) == len(answer["routes"])
+    ranking = [wish, *(t for t in tags.TAGS if t != wish)]
+    answer = web.post("/routes", json={**trip, "priorities": {"ranking": ranking, "limit": 0.3}}).json()
+    routes = answer["routes"]
+    assert 2 <= len(routes) <= 4 and routes[0]["tags"][0] == wish and wish in answer["summary"] + routes[0]["label"].lower()
+    assert sorted(t for r in routes for t in r["tags"]) == sorted(tags.TAGS)            # every tag once
     assert answer["data"]["costs_version"] > 0 and isinstance(answer["data"]["old"], bool)
-    for r in answer["routes"][1:]:
-        assert r["change"]["time"] <= 0.3 and r["reason"].endswith(".") and r["google"].count("%7C") <= 2
+    for r in routes:
+        assert len(r["stops"]) <= (0 if "fastest" in r["tags"] else 3) and ("reason" in r) == ("fastest" not in r["tags"])
+        assert "change" not in r or (r["change"]["time"] <= 0.3 and r["reason"].endswith("."))
 
 
 @pytest.mark.parametrize("body, status, words", [

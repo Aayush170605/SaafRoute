@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the network rules with two short-lived programs: one that says it is an agent, and one that nobody knows.
+# Tests the network rules with three short-lived programs: two that say they are the agents, and one that nobody knows.
 # If a call that should be blocked gets through, this fails.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -17,6 +17,7 @@ check() { # who, then "name:port:open" or "name:port:blocked" for each call
   done
 }
 echo "Testing the network rules"
-check agents kafka:9092:open db:5432:open routing:50051:blocked recommendation:8001:blocked environment:8002:blocked redis:6379:blocked
-check stranger kafka:9092:blocked db:5432:blocked environment:8002:blocked recommendation:8001:blocked gateway:8000:open
+check agents gateway:8000:open db:5432:open for-agents:8003:blocked environment:8002:blocked recommendation:8001:blocked routing:50051:blocked kafka:9092:blocked redis:6379:blocked
+check agents-worker for-agents:8003:open db:5432:open environment:8002:blocked recommendation:8001:blocked routing:50051:blocked gateway:8000:blocked kafka:9092:blocked
+check stranger kafka:9092:blocked db:5432:blocked for-agents:8003:blocked agents:8004:blocked environment:8002:blocked recommendation:8001:blocked gateway:8000:open
 exit $RESULT

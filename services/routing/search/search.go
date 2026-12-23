@@ -16,6 +16,8 @@ type Problem struct {
 	Graph      *graph.Graph
 	Cost       []float64 // cost of each road. Never negative.
 	Start, End int32
+	Closed     []uint8  // 1 for a road nobody may use now. Empty: all roads are open
+	Lanes      [2]int32 // the groups of private lanes where the trip starts and ends. All other lanes are shut (graph.Lane)
 
 	// PerMetre is a promise used only by A*: no road costs less than this for each metre of straight
 	// line between its two ends. Bound works it out. Zero is always safe.
@@ -79,7 +81,7 @@ func run(p Problem, estimate func(int32) float64) Result {
 		}
 		for road := g.FirstRoad[here]; road < g.FirstRoad[here+1]; road++ {
 			next := g.To[road]
-			if s.isDone(next) {
+			if s.isDone(next) || (p.Closed != nil && p.Closed[road] != 0) || p.private(road) {
 				continue
 			}
 			cost := s.cost[here] + p.Cost[road]
@@ -90,6 +92,12 @@ func run(p Problem, estimate func(int32) float64) Result {
 		}
 	}
 	return Result{Visited: visited}
+}
+
+// private is true for a lane that this trip has no business in.
+func (p *Problem) private(road int32) bool {
+	lane := p.Graph.Lane[road]
+	return lane != 0 && lane != p.Lanes[0] && lane != p.Lanes[1]
 }
 
 // Bound finds the largest safe PerMetre: the lowest cost per straight metre of any road.

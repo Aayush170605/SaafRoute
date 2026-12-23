@@ -10,7 +10,7 @@ import time
 import geopandas as gpd
 import pandas as pd
 
-from . import blackspots, config, crashes, places, roads
+from . import blackspots, config, crashes, lanes, places, roads
 from .roadmap import RoadMap, random_trips
 
 ROADS, JUNCTIONS = config.RAW / "road_costs.parquet", config.RAW / "road_junctions.parquet"
@@ -39,6 +39,8 @@ def make(say=print):
     say("Roads: getting OpenStreetMap data (1 to 3 minutes the first time)")
     roads.download()
     places.download()
+    if not lanes.download():
+        say("Roads: OpenStreetMap is too busy to send the private lanes of campuses and tech parks. The map works without them, and the next start tries again")
     junctions, edges = roads.build()
     say(f"Roads: {len(edges):,} segments, {len(junctions):,} junctions")
 
@@ -53,17 +55,25 @@ def make(say=print):
               "jammed": {k: config.TOMTOM_RUSH for k in config.START_SPEED}}
     say(f"Speeds: usual traffic is {speeds['usual']} km/h")
 
+    # Last, because crash reports and speeds are about public roads
+    junctions, edges = lanes.add(junctions, edges)
+    campuses = edges.loc[edges["lane"] > 0, "lane"].nunique()
+    say(f"Lanes: {edges['lane'].gt(0).sum():,} segments in {campuses:,} campuses, tech parks and layouts")
+
     junctions.to_parquet(JUNCTIONS)
     edges.to_parquet(ROADS)
-    FACTS.write_text(json.dumps({"speeds": speeds, "crash_model": details,
+    FACTS.write_text(json.dumps({"speeds": speeds, "crash_model": details, "lanes": campuses,
                                  "roads_date": time.strftime("%d %b %Y", time.localtime(roads.RAW_FILE.stat().st_mtime))}))
+    for old in ("roadmap.bin", "costs.bin"):
+        (config.RAW / old).unlink(missing_ok=True)      # they belong to the old roads. The worker makes new ones before routing starts
     say(f"Built in {time.time() - started:.0f} seconds")
 
 
 def find_spots():
     """Done here, once, so the running services never need the police reports themselves."""
     mapped, _ = crashes.prepare(crashes.load())
-    SPOTS.write_text(json.dumps(blackspots.find(gpd.read_parquet(ROADS), mapped)))
+    edges = gpd.read_parquet(ROADS)
+    SPOTS.write_text(json.dumps(blackspots.find(edges[edges["lane"] == 0].reset_index(drop=True), mapped)))
 
 
 def load():
@@ -72,8 +82,15 @@ def load():
     return RoadMap(pd.read_parquet(JUNCTIONS), gpd.read_parquet(ROADS)), facts["speeds"], facts
 
 
+def is_built():
+    """False if something is missing. Also if the map was built without lanes and we can get them now."""
+    if not (ROADS.exists() and JUNCTIONS.exists() and FACTS.exists()):
+        return False
+    return bool(json.loads(FACTS.read_text()).get("lanes")) or not lanes.download()
+
+
 if __name__ == "__main__":
-    if "--fresh" in sys.argv or not (ROADS.exists() and JUNCTIONS.exists() and FACTS.exists()):
+    if "--fresh" in sys.argv or not is_built():
         make()
         find_spots()
     elif not SPOTS.exists():

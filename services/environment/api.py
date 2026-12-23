@@ -19,9 +19,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, Field
 
-from services.shared import events, telemetry
+from services.shared import telemetry
 
-from . import config, places, store, usual_air
+from . import checks, config, incidents, names, places, store, usual_air
 
 log = logging.getLogger("environment")
 WEST, SOUTH, EAST, NORTH = config.BOX
@@ -53,7 +53,7 @@ async def running(app):
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
     finish = telemetry.start("environment")
     app.state.db = Database(os.environ.get("DATABASE_URL", ""))
-    app.state.places = places.load()            # used only when there is no database
+    app.state.places = places.load()            # used when there is no database, and for names that are spelled differently
     if app.state.db.pool:
         app.state.db.pool.open()                # doesn't wait: the service starts even if the database is down
     yield
@@ -76,18 +76,33 @@ def database_down(request, problem):
 
 
 # --- Places ---
+def best_first(found, text):
+    return sorted(found, key=lambda p: (not p["name"].lower().startswith(text.lower()), p["kind"] != "area", len(p["name"]), p["name"]))[:8]
+
+
+def tidy(found):
+    return [{k: p[k] for k in ("name", "kind", "lat", "lon")} for p in found]
+
+
 @app.get("/places")
 def find_places(q: Annotated[str, Query(max_length=60)] = ""):
-    """Up to 8 places. Names that start with the text come first, then areas, then short names."""
+    """Up to 8 places. Names that start with the text come first, then areas, then short names. Without any text, some that
+    people here know."""
     text = " ".join(q.split())
+    if not text:
+        return tidy(places.well_known(app.state.places))
     if app.state.db.pool is None:
-        found = [p for p in app.state.places if text.lower() in p["name"].lower()]
-        return sorted(found, key=lambda p: (not p["name"].lower().startswith(text.lower()), p["kind"] != "area", len(p["name"]), p["name"]))[:8]
+        return tidy(best_first([p for p in app.state.places if text.lower() in p["name"].lower()], text))
     safe = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")       # these mean something in LIKE
     with app.state.db() as db:
-        return db.execute("""SELECT name, kind, ST_Y(place) AS lat, ST_X(place) AS lon FROM places WHERE name ILIKE %(any)s
-                             ORDER BY name ILIKE %(first)s DESC, kind <> 'area', length(name), name LIMIT 8""",
-                          {"any": f"%{safe}%", "first": f"{safe}%"}).fetchall()
+        found = db.execute("""SELECT name, kind, ST_Y(place) AS lat, ST_X(place) AS lon FROM places WHERE name ILIKE %(any)s
+                              ORDER BY name ILIKE %(first)s DESC, kind <> 'area', length(name), name LIMIT 8""",
+                           {"any": f"%{safe}%", "first": f"{safe}%"}).fetchall()
+    if not found and len(text) >= 2:                    # maybe it is in Kannada, or spelled a bit differently
+        found = best_first([p for p in app.state.places if text in (p.get("kannada") or "")], text)
+        if not found and len(text) >= 4 and (alike := names.find_place(text, app.state.places)):
+            found = [alike]
+    return tidy(found)
 
 
 @app.get("/places/near")
@@ -104,80 +119,94 @@ def place_near(lat: float, lon: float):
 # --- Best time to leave ---
 @app.get("/best-time")
 def best_time():
-    return usual_air.best_time(dt.datetime.now(dt.timezone.utc))
+    ahead = None
+    if app.state.db.pool:
+        with contextlib.suppress(psycopg.OperationalError, PoolTimeout), app.state.db() as db:      # without a database there are still the averages
+            ahead = (db.execute("SELECT hours FROM air_forecast").fetchone() or {}).get("hours")
+    return usual_air.best_time(dt.datetime.now(dt.timezone.utc), ahead)
 
 
 # --- Road problems ---
+Kind, Severity = Literal[checks.KINDS], Literal[checks.CLOSED, checks.SLOW]
+
+
 class Report(BaseModel):
-    kind: Literal["closed", "flooded", "roadwork", "crash", "slow"]
+    kind: Kind
     lat: float = Field(ge=SOUTH, le=NORTH)
     lon: float = Field(ge=WEST, le=EAST)
     note: str = Field("", max_length=200)
 
 
 class Approval(BaseModel):
-    hours: int = Field(4, ge=1, le=24)          # every approved problem ends by itself
+    """What the reviewer changes. Anything left out stays as it was reported."""
+    hours: int | None = Field(None, ge=1, le=24)        # every approved problem ends by itself
+    kind: Kind | None = None
+    severity: Severity | None = None
+    metres: float | None = Field(None, ge=10, le=checks.FURTHEST)
 
 
 UserID = Annotated[str, Header(alias="X-User-ID", min_length=1)]
-SHOWN = "id, kind, road_name, ST_Y(place) AS lat, ST_X(place) AS lon"
 
 
 @app.post("/reports", status_code=201)
 def report(body: Report, user: UserID):
-    where = {"lat": body.lat, "lon": body.lon}
     with app.state.db() as db:
-        road = db.execute(f"""SELECT name, ST_Distance(line::geography, {POINT}::geography) AS metres
-                              FROM roads ORDER BY line <-> {POINT} LIMIT 1""", where).fetchone()
+        road = incidents.put_on_road(db, {"lat": body.lat, "lon": body.lon})
         if road is None:
             raise HTTPException(503, "The road map isn't loaded yet. Try again in a minute.")
         if road["metres"] > MAX_ROAD_METRES:
             raise HTTPException(400, "There is no road here that we know. Pick a point on a road.")
-        made = db.execute(f"""INSERT INTO incidents (kind, note, road_name, place, reported_by)
-                              VALUES (%(kind)s, %(note)s, %(road)s, {POINT}, %(user)s) RETURNING id, road_name, status""",
-                          {**where, "kind": body.kind, "note": body.note.strip(), "road": road["name"] or "Unnamed road", "user": user}).fetchone()
-        # Never the note or the reporter: a message stays in Kafka for days, and every service can read it.
-        store.announce(db, events.REPORTED, {"id": str(made["id"]), "kind": body.kind, "road_name": made["road_name"], **where})
-        return made
+        found = {"kind": body.kind, "severity": checks.SEVERITY[body.kind], "road_name": road["road_name"] or incidents.UNNAMED, "lat": road["lat"], "lon": road["lon"],
+                 "metres": checks.REPORT_REACH if road["road_name"] else checks.UNNAMED_REACH, "starts": incidents.now(db)}
+        row = incidents.add(db, found, user, note=body.note.strip())
+        return {k: row[k] for k in ("id", "road_name", "status")}
 
 
 @app.get("/incidents")
-def incidents():
+def shown():
     """What everyone may see: approved and not ended. Never the note or who reported it."""
     with app.state.db() as db:
-        return db.execute(f"SELECT {SHOWN}, ends_at FROM incidents WHERE status = 'approved' AND ends_at > now() ORDER BY ends_at").fetchall()
+        return incidents.current(db)
 
 
 @app.get("/incidents/waiting")
 def waiting():
     """For reviewers. The gateway checks the role."""
     with app.state.db() as db:
-        return db.execute(f"SELECT {SHOWN}, note, reported_at FROM incidents WHERE status = 'waiting' ORDER BY reported_at LIMIT 100").fetchall()
+        return incidents.waiting(db)
 
 
-def decide(incident, user, status, hours=None):
-    with app.state.db() as db:
-        # "status = 'waiting'" means two reviewers can't both decide.
-        row = db.execute(f"""UPDATE incidents SET status = %s, decided_by = %s, decided_at = now(), ends_at = now() + make_interval(hours => %s)
-                             WHERE id = %s AND status = 'waiting' RETURNING {SHOWN}, status, ends_at""",
-                         (status, user, hours, incident)).fetchone()
-        if row:
-            if status == "approved":
-                store.announce(db, events.APPROVED, {"id": str(row["id"]), "ends_at": row["ends_at"].isoformat(),
-                                                     **{k: row[k] for k in ("kind", "road_name", "lat", "lon")}})
-            return row
-        known = db.execute("SELECT 1 FROM incidents WHERE id = %s", (incident,)).fetchone()
+def decided(db, incident, row):
+    if row:
+        return row
+    known = db.execute("SELECT 1 FROM incidents WHERE id = %s", (incident,)).fetchone()
     raise HTTPException(409, "Someone has already decided this one.") if known else HTTPException(404, "There is no such report.")
 
 
 @app.post("/incidents/{incident}/approve")
 def approve(incident: uuid.UUID, body: Approval, user: UserID):
-    return decide(incident, user, "approved", body.hours)
+    with app.state.db() as db:
+        try:
+            return decided(db, incident, incidents.approve(db, incident, user, **body.model_dump()))
+        except checks.Refused as rule:
+            raise HTTPException(409, str(rule)) from None
 
 
 @app.post("/incidents/{incident}/reject")
 def reject(incident: uuid.UUID, user: UserID):
-    return decide(incident, user, "rejected")
+    with app.state.db() as db:
+        return decided(db, incident, incidents.settle(db, incident, "rejected", user, "reviewer"))
+
+
+@app.post("/incidents/{incident}/end")
+def end(incident: uuid.UUID, user: UserID):
+    """A reviewer says that it is over. Without this, a road that opens early stays closed until its time is up."""
+    with app.state.db() as db:
+        row = incidents.end(db, incident)
+        if row is None:
+            raise HTTPException(409, "This one isn't in force.")
+        log.info("problem %s was ended early", row["id"])
+        return row
 
 
 @app.get("/alive")

@@ -26,7 +26,8 @@ spec:
           {{- include "saafroute.container" . | nindent 10 }}
           {{- include "saafroute.goodbye" . | nindent 10 }}
           env:
-            - { name: DATABASE_URL, value: "postgresql://recommendation:local-only@db:5432/saafroute" }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: passwords, key: RECOMMENDATION_PASSWORD } } }
+            - { name: DATABASE_URL, value: "postgresql://recommendation:$(DB_PASSWORD)@db:5432/saafroute" }
             - { name: ROUTING_ADDR, value: "dns:///routing:50051" } # "dns:///" finds every copy, not just one
             - { name: ENVIRONMENT_URL, value: "http://environment:8002" }
             - { name: KAFKA_BROKERS, value: "kafka:9092" }

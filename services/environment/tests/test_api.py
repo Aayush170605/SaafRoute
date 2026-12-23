@@ -7,12 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
-from services.environment import api, costs, export_map, pack, store, usual_air
+from services.environment import api, costs, export_map, pack, places, store, usual_air
 
 from .little_map import LAT, LON, STEP, little_map
 from .test_database import db  # noqa: F401  (pytest finds it by name)
 
-PLACES = [{"name": "Old Hebbal Road", "kind": "bus stop", "lat": 13.04, "lon": 77.6}, {"name": "Hebbal", "kind": "area", "lat": 13.038, "lon": 77.592},
+PLACES = [{"name": "Old Hebbal Road", "kind": "bus stop", "lat": 13.04, "lon": 77.6}, {"name": "Hebbal", "kind": "area", "lat": 13.038, "lon": 77.592, "kannada": "ಹೆಬ್ಬಾಳ"},
           {"name": "100% Mall_1", "kind": "mall", "lat": LAT, "lon": LON}]
 ON_ROAD = {"kind": "closed", "lat": LAT + 0.0001, "lon": LON + STEP / 2, "note": "tree down, call 98450"}
 RAVI, REVIEWER = {"X-User-ID": "ravi"}, {"X-User-ID": "meera"}
@@ -53,6 +53,16 @@ def test_place_search_without_a_database(web):
     assert web.get("/incidents").status_code == 503
 
 
+def test_without_any_text_there_are_places_that_people_know(web):
+    assert [p["name"] for p in web.get("/places").json()] == ["Hebbal"] == [p["name"] for p in web.get("/places?q=%20").json()]
+    assert set(web.get("/places").json()[0]) == {"name", "kind", "lat", "lon"}
+
+
+@pytest.mark.skipif(not places.FILE.exists(), reason="run ./start.sh once first")
+def test_the_well_known_places_are_really_on_the_map():
+    assert [p["name"] for p in places.well_known(places.load())] == list(places.WELL_KNOWN)
+
+
 def test_place_search_in_the_database_gives_the_same_answer(full):
     assert [p["name"] for p in full.get("/places?q=hebbal").json()] == ["Hebbal", "Old Hebbal Road"]
     for text in ("%", "_"):                             # must be ordinary letters, not "match anything"
@@ -60,6 +70,11 @@ def test_place_search_in_the_database_gives_the_same_answer(full):
     assert full.get("/places", params={"q": "'; DROP TABLE places; --"}).json() == []
     assert full.get("/places/near", params={"lat": LAT, "lon": LON + 0.001}).json()["name"] == "100% Mall_1"
     assert full.get("/places/near", params={"lat": 13.12, "lon": 77.56}).status_code == 404
+
+
+@pytest.mark.parametrize("text, found", [("Hebal", ["Hebbal"]), ("ಹೆಬ್ಬಾಳ", ["Hebbal"]), ("ಹೆಬ್", ["Hebbal"]), ("ಮೈಸೂರು", []), ("Mysuru", []), ("xyz", [])])
+def test_a_place_is_found_with_another_spelling_or_in_kannada(full, text, found):
+    assert [p["name"] for p in full.get("/places", params={"q": text}).json()] == found
 
 
 def test_a_report_is_private_until_approved_and_then_ends(full, db):  # noqa: F811
@@ -71,7 +86,7 @@ def test_a_report_is_private_until_approved_and_then_ends(full, db):  # noqa: F8
     done = full.post(f"/incidents/{made.json()['id']}/approve", headers=REVIEWER, json={"hours": 2})
     assert done.json()["status"] == "approved"
     public = full.get("/incidents").json()
-    assert set(public[0]) == {"id", "kind", "road_name", "lat", "lon", "ends_at"}       # no note, no reporter
+    assert set(public[0]) == {"id", "kind", "severity", "road_name", "lat", "lon", "line", "starts_at", "ends_at"}       # no note, no reporter
     assert full.post(f"/incidents/{made.json()['id']}/reject", headers=REVIEWER).status_code == 409
 
     db.execute("UPDATE incidents SET decided_at = now() - interval '3 hours', ends_at = now() - interval '1 second'")
@@ -80,7 +95,7 @@ def test_a_report_is_private_until_approved_and_then_ends(full, db):  # noqa: F8
     # The other services are told about both steps, but never what the note says or who wrote it (CP-18).
     news = db.execute("SELECT topic, data FROM outbox WHERE data->>'id' = %s ORDER BY id", (made.json()["id"],)).fetchall()
     assert [n["topic"] for n in news] == ["incidents.reported", "incidents.approved"]
-    assert set(news[0]["data"]) == {"id", "kind", "road_name", "lat", "lon"} and set(news[1]["data"]) == {*news[0]["data"], "ends_at"}
+    assert set(news[0]["data"]) == {"id", "kind", "road_name", "lat", "lon"} and set(news[1]["data"]) == {*news[0]["data"], "severity", "ends_at"}
 
 
 def test_a_rejected_report_is_never_shown(full, db):  # noqa: F811

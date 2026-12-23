@@ -1,0 +1,73 @@
+# The agents read text that strangers wrote. The web API takes notices and answers the trip assistant's questions. The worker
+# reads the notices. They are two programs, because they may call different things (network.yaml).
+{{- define "saafroute.agents-settings" -}}
+- { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: passwords, key: AGENTS_PASSWORD } } }
+- { name: DATABASE_URL, value: "postgresql://agents:$(DB_PASSWORD)@db:5432/saafroute" }
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata: { name: agents }
+spec:
+  selector: { app: agents }
+  ports: [{ port: 8004 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: agents }
+spec:
+  replicas: 1
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: agents } }
+  template:
+    metadata: { labels: { app: agents } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: agents
+          image: saafroute/agents:{{ .Values.images.agents }}
+          {{- include "saafroute.container" . | nindent 10 }}
+          {{- include "saafroute.goodbye" . | nindent 10 }}
+          env:
+            {{- include "saafroute.agents-settings" . | nindent 12 }}
+            - { name: GATEWAY_URL, value: "http://gateway:8000" } # the public API, as a visitor who isn't signed in
+            {{- include "saafroute.watching" . | nindent 12 }}
+          envFrom: [{ secretRef: { name: model, optional: true } }] # up.sh makes it. Without a key the assistant says so
+          ports: [{ containerPort: 8004 }]
+          startupProbe: { httpGet: { path: /ready, port: 8004 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 60 }
+          readinessProbe: { httpGet: { path: /alive, port: 8004 }, periodSeconds: 3, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /alive, port: 8004 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: agents-worker }
+spec:
+  replicas: 1
+  strategy: { type: Recreate } # never two at once. A new one continues with the notice that the old one was reading
+  selector: { matchLabels: { app: agents-worker } }
+  template:
+    metadata: { labels: { app: agents-worker } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      containers:
+        - name: worker
+          image: saafroute/agents:{{ .Values.images.agents }}
+          command: [python, -m, services.agents.worker]
+          {{- include "saafroute.container" . | nindent 10 }}
+          env:
+            {{- include "saafroute.agents-settings" . | nindent 12 }}
+            - { name: FOR_AGENTS_URL, value: "http://for-agents:8003" }
+            - { name: HEARTBEAT, value: /tmp/alive }
+            {{- include "saafroute.watching" . | nindent 12 }}
+          envFrom: [{ secretRef: { name: model, optional: true } }]
+          livenessProbe: # one notice can take a few minutes if the model is slow
+            exec: { command: [sh, -c, 'test $(($(date +%s) - $(stat -c %Y /tmp/alive))) -lt 400'] }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]

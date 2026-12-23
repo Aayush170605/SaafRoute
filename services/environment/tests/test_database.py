@@ -37,9 +37,12 @@ def test_roads_are_saved_once_and_can_be_searched_by_place(db):
     data, order = export_map.make(road_map)
     map_id = pack.unpack(pack.MAP, data)[0]["map_id"]
     spot = {"road_name": "major", "crashes": 6, "deaths": 2, "first_year": 2021, "last_year": 2023, "lat": 13.08, "lon": 77.605}
-    args = (map_id, road_map.edges.iloc[order], road_map.crashes[order], [True] * len(order), [spot])
+    edges = road_map.edges.iloc[order].copy()
+    edges.iloc[2, edges.columns.get_loc("lane")] = 5            # a private lane. Nobody reports problems there, so it isn't saved
+    args = (map_id, edges, road_map.crashes[order], [True] * len(order), [spot])
     assert store.save_roads(db, *args) and not store.save_roads(db, *args)
-    assert db.execute("SELECT count(*) FROM roads").fetchone()[0] == len(order)
+    saved = [n for n, in db.execute("SELECT road_id FROM roads ORDER BY road_id")]
+    assert saved == [n for n in range(len(order)) if n != 2]    # the others keep the numbers that the routing service uses
     nearest = db.execute("""SELECT r.kind FROM blackspots b CROSS JOIN LATERAL
                             (SELECT kind FROM roads ORDER BY line <-> b.place LIMIT 1) r""").fetchone()
     assert nearest[0] == "major"
@@ -68,3 +71,15 @@ def test_each_cost_version_says_where_its_numbers_came_from(db):
     store.save_version(db, facts)
     sources, measured = db.execute("SELECT sources, pm25_measured_at FROM cost_versions WHERE version = 1").fetchone()
     assert {"minutes", "pm_a", "crashes", "noisy"} <= set(sources) and measured is None
+
+
+def test_the_database_page_can_read_our_tables_and_change_nothing(db):
+    """http://localhost:8000/database signs in as "viewer", from deploy/compose/viewer.sql."""
+    if not db.execute("SELECT 1 FROM pg_roles WHERE rolname = 'viewer'").fetchone():
+        assert "TEST_DATABASE_URL" not in os.environ
+        pytest.skip("this database has no viewer yet. ./start.sh makes it")
+    tables = db.execute("""SELECT has_table_privilege('viewer', oid, 'SELECT'), has_table_privilege('viewer', oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+                           FROM pg_class WHERE relnamespace = 'environment'::regnamespace AND relkind = 'r'""").fetchall()
+    assert len(tables) >= 9 and set(tables) == {(True, False)}
+    assert db.execute("""SELECT has_schema_privilege('viewer', 'environment', 'USAGE'), has_schema_privilege('viewer', 'environment', 'CREATE'),
+                         has_database_privilege('viewer', 'keycloak', 'CONNECT')""").fetchone() == (True, False, False)

@@ -11,6 +11,9 @@ KINDS = {                       # OpenStreetMap tag -> the word we show
     "junction": "junction", "amenity": None, "highway": "bus stop", "office": "office",
 }
 
+# Shown before someone has typed anything. Our own pick, one or two of each kind. It isn't counted from what people search for.
+WELL_KNOWN = ("Hebbal", "Yelahanka", "Jakkur", "Manyata Tech Park", "Phoenix Mall of Asia", "Bhartiya Mall", "Aster CMI Hospital", "Yelahanka Junction")
+
 
 def download():
     """Several small questions, because one big one makes the server time out."""
@@ -40,7 +43,7 @@ def download():
 
 
 def load():
-    """-> [{"name", "kind", "lat", "lon"}], one entry per name and kind, areas first."""
+    """-> [{"name", "kind", "lat", "lon", "kannada"}], one entry per name and kind, areas first."""
     if not FILE.exists():
         return []
     seen = {}
@@ -52,5 +55,13 @@ def load():
         kind = KINDS[tag] or tags[tag].replace("_", " ")
         name = tags.get("name:en") or tags["name"]
         seen.setdefault((name.lower(), kind), {"name": name, "kind": kind,
-                                               "lat": round(spot["lat"], 5), "lon": round(spot["lon"], 5)})
+                                               "lat": round(spot["lat"], 5), "lon": round(spot["lon"], 5),
+                                               "kannada": tags.get("name:kn") or ""})
     return sorted(seen.values(), key=lambda p: (p["kind"] != "area", p["name"].lower()))
+
+
+def well_known(places):
+    """The places of WELL_KNOWN that are on the map, in that order. If two have the same name, the first in `places`, so an area
+    and not its bus stop."""
+    named = {p["name"]: p for p in reversed(places)}
+    return [named[n] for n in WELL_KNOWN if n in named]

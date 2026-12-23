@@ -19,7 +19,7 @@ log = logging.getLogger("events")
 
 READINGS = "air.readings"               # a new station reading
 COSTS = "roads.costs"                   # "version 143 is ready". Only the number: the costs themselves are in Redis
-REPORTED = "incidents.reported"         # someone reported a problem. The agents will read this (Phase 5)
+REPORTED = "incidents.reported"         # someone or the agent reported a problem
 APPROVED = "incidents.approved"         # a reviewer approved it
 RECOMMENDED = "trips.recommended"       # what we recommended, with no person and no exact place
 TOPICS = (READINGS, COSTS, REPORTED, APPROVED, RECOMMENDED)

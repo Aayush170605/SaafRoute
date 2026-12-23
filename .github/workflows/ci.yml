@@ -45,10 +45,15 @@ jobs:
       - uses: actions/setup-go@v7 # one test needs a Kafka that it can stop, and that small program is in Go
         with: { go-version-file: go.mod }
       - run: pip install -r services/requirements.txt
-      - run: ruff check services prototype tests deploy
+      - run: ruff check services prototype tests deploy ml
       - name: Create the database users, as on a laptop
-        run: psql postgresql://postgres:local-only@127.0.0.1:5433/saafroute -v ON_ERROR_STOP=1 -f deploy/compose/setup.sql
-      - run: python -m pytest -q services prototype
+        run: psql postgresql://postgres:local-only@127.0.0.1:5433/saafroute -v ON_ERROR_STOP=1 -f deploy/compose/setup.sql -f deploy/compose/viewer.sql
+      - name: Tests
+        shell: bash # this shell stops when pytest fails, although "tee" doesn't
+        run: python -m pytest -q services prototype 2>&1 | tee tests.log
+      - name: Show the names of failed tests on the page of the run
+        if: failure()
+        run: grep -E "^(FAILED|ERROR)" tests.log | sed "s/^/::error::/"
 
   web:
     runs-on: ubuntu-latest
@@ -74,7 +79,7 @@ jobs:
   images:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { file: [services/gateway/Dockerfile, services/routing/Dockerfile, services/recommendation/Dockerfile, services/environment/Dockerfile] }
+      matrix: { file: [services/gateway/Dockerfile, services/routing/Dockerfile, services/recommendation/Dockerfile, services/environment/Dockerfile, services/agents/Dockerfile] }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
