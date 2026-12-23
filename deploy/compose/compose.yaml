@@ -20,10 +20,23 @@ services:
     image: imresamu/postgis:18-3.6-alpine
     environment:
       PGPASSWORD: local-only
-    command: psql -h db -U postgres -d saafroute -v ON_ERROR_STOP=1 -q -f /setup.sql
-    volumes: ["./setup.sql:/setup.sql:ro"]
+    command: psql -h db -U postgres -d saafroute -v ON_ERROR_STOP=1 -q -f /setup.sql -f /viewer.sql
+    volumes: ["./setup.sql:/setup.sql:ro", "./viewer.sql:/viewer.sql:ro"]
     depends_on:
       db: { condition: service_healthy }
+
+  # Shows our tables in the browser, at http://localhost:8000/database: the gateway passes that address on to here.
+  # It can only read. Name and password are ADMIN_EMAIL and ADMIN_PASSWORD from .env, which start.sh hands over.
+  database-page:
+    image: sosedoff/pgweb:0.17.0
+    command: --prefix=database --readonly --lock-session --no-ssh --skip-open --query-timeout=15
+    environment:
+      PGWEB_DATABASE_URL: postgres://viewer:local-only@db:5432/saafroute?sslmode=disable
+      PGWEB_AUTH_USER: ${ADMIN_EMAIL:-admin}
+      PGWEB_AUTH_PASS: ${ADMIN_PASSWORD:-local-only}
+    ports: ["127.0.0.1:8281:8081"]           # for the gateway. It asks for the same password here
+    depends_on:
+      db-setup: { condition: service_completed_successfully }
 
   redis:
     image: redis:8.4-alpine
@@ -35,6 +48,7 @@ services:
       retries: 20
 
   # Sign-in. deploy/keycloak/setup.py fills in our settings. Admin page: http://localhost:8180
+  # The admin below is only the first one. setup.py puts ADMIN_EMAIL from .env in its place.
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.4
     command: start-dev
@@ -48,6 +62,7 @@ services:
       KC_HOSTNAME: http://localhost:8180
       KC_HEALTH_ENABLED: "true"
     ports: ["127.0.0.1:8180:8080"]
+    volumes: ["../keycloak/theme/saafroute:/opt/keycloak/themes/saafroute:ro"] # the look of our sign-in page
     depends_on:
       db-setup: { condition: service_completed_successfully }
     healthcheck:
@@ -62,5 +77,66 @@ services:
     image: axllent/mailpit:v1.35.1
     ports: ["127.0.0.1:1126:1025", "127.0.0.1:8126:8025"]
 
+  # Carries short messages between our services, such as "new road costs are ready". One broker is enough for a laptop.
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # Two doors: "kafka:9092" for programs inside Docker, "127.0.0.1:9094" for programs on the laptop.
+      KAFKA_LISTENERS: INSIDE://:9092,LAPTOP://:9094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INSIDE://kafka:9092,LAPTOP://127.0.0.1:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INSIDE:PLAINTEXT,LAPTOP:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INSIDE
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"      # the environment worker makes them, so a typing mistake can't
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+    ports: ["127.0.0.1:9094:9094"]
+    volumes: ["kafka:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9092"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # Grafana shows how SaafRoute is doing: http://localhost:3300. It reads from the two below.
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"             # no sign-in, because only this laptop can open it
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/saafroute/saafroute.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"        # don't download anything at the start
+      # Each of these would be a program of its own. We only use Prometheus and Jaeger.
+      GF_PLUGINS_DISABLE_PLUGINS: cloudwatch,elasticsearch,grafana-azure-monitor-datasource,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,loki,mssql,mysql,opentsdb,stackdriver,tempo,zipkin
+    ports: ["127.0.0.1:3300:3000"]
+    volumes:
+      - ../monitoring/grafana/datasources.yml:/etc/grafana/provisioning/datasources/saafroute.yml:ro
+      - ../monitoring/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/saafroute.yml:ro
+      - ../monitoring/grafana/saafroute.json:/etc/grafana/saafroute/saafroute.json:ro
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command: --config.file=/etc/prometheus/prometheus.yml --web.enable-otlp-receiver --storage.tsdb.retention.time=2d
+    ports: ["127.0.0.1:9390:9090"]
+    volumes: ["../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.20.0   # not newer: from 2.21 on it no longer answers what Grafana asks (/api/services)
+    command: --config /etc/jaeger/saafroute.yml
+    ports: ["127.0.0.1:14318:4318"]
+    volumes: ["../monitoring/jaeger.yml:/etc/jaeger/saafroute.yml:ro"]
+
 volumes:
   db:
+  kafka:

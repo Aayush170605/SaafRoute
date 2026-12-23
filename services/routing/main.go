@@ -14,16 +14,20 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/otel"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 
 	pb "github.com/Aayush170605/SaafRoute/proto/routingpb"
 	"github.com/Aayush170605/SaafRoute/services/routing/costs"
+	"github.com/Aayush170605/SaafRoute/services/routing/feed"
 	"github.com/Aayush170605/SaafRoute/services/routing/graph"
 	"github.com/Aayush170605/SaafRoute/services/routing/pool"
 	"github.com/Aayush170605/SaafRoute/services/routing/routes"
 	"github.com/Aayush170605/SaafRoute/services/routing/server"
+	"github.com/Aayush170605/SaafRoute/services/shared/telemetry"
 )
 
 func setting(name, otherwise string) string {
@@ -49,8 +53,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	api, ready := grpc.NewServer(grpc.UnaryInterceptor(writeLog)), health.NewServer()
+	finish := telemetry.Start(ctx, "routing")
+	defer finish()
+	// Ending each connection after half a minute makes callers look again, so they also find copies that started later.
+	// Requests that are still running get ten more seconds.
+	api, ready := grpc.NewServer(grpc.UnaryInterceptor(watch()), grpc.KeepaliveParams(keepalive.ServerParameters{
+		MaxConnectionAge: 30 * time.Second, MaxConnectionAgeGrace: 10 * time.Second})), health.NewServer()
 	ready.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
+	ready.SetServingStatus("alive", healthpb.HealthCheckResponse_SERVING) // waiting for costs is no reason to restart us
 	healthpb.RegisterHealthServer(api, ready)
 	finder, store := &routes.Finder{}, &costs.Store{}
 	gate := &waiting{next: &server.Server{Finder: finder, Costs: store, Now: time.Now}, ready: make(chan struct{})}
@@ -99,10 +109,20 @@ func run() error {
 		"roads", finder.Graph.Roads(), "map_ms", mapTime.Milliseconds(), "memory_mb", memory.HeapAlloc/1e6,
 		"costs_version", store.Current().Version)
 
-	tick := time.NewTicker(30 * time.Second)
+	// Kafka tells us at once when there are new costs. A slow look in Redis covers a message that got lost.
+	// Without Kafka, that look is the only way, so it happens more often.
+	news, every := make(chan feed.News), 30*time.Second
+	if brokers := os.Getenv("KAFKA_BROKERS"); brokers != "" {
+		every = 5 * time.Minute
+		go feed.Listen(ctx, strings.Split(brokers, ","), news)
+	}
+	describe(store)
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
 		select {
+		case n := <-news:
+			from.switchTo(ctx, n, finder.Graph, store)
 		case <-tick.C:
 			if err := from.refresh(ctx, finder.Graph, store); err != nil {
 				slog.Warn("keeping the old road costs", "version", store.Current().Version, "error", err)
@@ -130,6 +150,35 @@ type source struct {
 }
 
 const redisKey = "saafroute:costs"
+
+// switchTo makes sure we use at least the version that Kafka told us about.
+//
+// The new costs are loaded and checked beside the old ones, while requests keep using the old ones. Then one pointer
+// changes (costs.Store). Requests that already started finish on the old version, so nobody waits and nobody gets a mix.
+// The same message twice changes nothing, because we already have that version.
+func (s source) switchTo(ctx context.Context, n feed.News, g *graph.Graph, store *costs.Store) {
+	if n.Version <= store.Current().Version {
+		return
+	}
+	ctx, step := otel.Tracer("saafroute").Start(n.Join(ctx), "switch road costs")
+	defer step.End()
+	for wait := 200 * time.Millisecond; wait < 5*time.Second; wait *= 2 {
+		err := s.refresh(ctx, g, store)
+		if err == nil && store.Current().Version >= n.Version {
+			took := time.Since(n.Made)
+			slog.Info("switched to the new road costs", "version", store.Current().Version, "ms_since_news", took.Milliseconds())
+			numbers.delay.Record(ctx, took.Seconds())
+			return
+		}
+		slog.Warn("can't load the new road costs yet", "version", n.Version, "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+	slog.Warn("keeping the old road costs. The next look in Redis tries again", "version", store.Current().Version)
+}
 
 func (s source) refresh(ctx context.Context, g *graph.Graph, store *costs.Store) error {
 	var problems []string

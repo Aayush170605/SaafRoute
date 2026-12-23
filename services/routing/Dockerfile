@@ -4,6 +4,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY proto proto
+COPY services/shared services/shared
 COPY services/routing services/routing
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /routing ./services/routing
 

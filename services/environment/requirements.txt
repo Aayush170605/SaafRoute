@@ -11,8 +11,20 @@ pyarrow==26.0.1
 python-dotenv==1.2.4
 requests==2.34.2
 
+# comparing road names in what people write
+RapidFuzz==4.0.1
+
 # web API, database and cache
 fastapi==0.168.3
 uvicorn==0.58.0
 psycopg[binary,pool]==3.3.10
 redis==8.2.1
+
+# messages and traces, for services/shared
+confluent-kafka==2.16.2
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+
+# the PM2.5 forecast. On Linux the small version, because the other one brings 200 MB for graphics cards
+xgboost==3.5.0; sys_platform == "darwin"
+xgboost-cpu==3.5.0; sys_platform == "linux"

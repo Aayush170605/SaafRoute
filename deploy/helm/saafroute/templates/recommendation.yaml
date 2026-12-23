@@ -1,0 +1,45 @@
+# Picks the route that suits this person and says why.
+apiVersion: v1
+kind: Service
+metadata: { name: recommendation }
+spec:
+  selector: { app: recommendation }
+  ports: [{ port: 8001 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: recommendation }
+spec:
+  replicas: {{ .Values.recommendation.copies }}
+  minReadySeconds: 3
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: recommendation } }
+  template:
+    metadata: { labels: { app: recommendation } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      {{- include "saafroute.spread" "recommendation" | nindent 6 }}
+      terminationGracePeriodSeconds: 25
+      containers:
+        - name: recommendation
+          image: saafroute/recommendation:{{ .Values.images.recommendation }}
+          {{- include "saafroute.container" . | nindent 10 }}
+          {{- include "saafroute.goodbye" . | nindent 10 }}
+          env:
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: passwords, key: RECOMMENDATION_PASSWORD } } }
+            - { name: DATABASE_URL, value: "postgresql://recommendation:$(DB_PASSWORD)@db:5432/saafroute" }
+            - { name: ROUTING_ADDR, value: "dns:///routing:50051" } # "dns:///" finds every copy, not just one
+            - { name: ENVIRONMENT_URL, value: "http://environment:8002" }
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+            - { name: OLD_AFTER_MINUTES, value: "{{ .Values.recommendation.oldAfterMinutes }}" }
+            {{- include "saafroute.watching" . | nindent 12 }}
+          envFrom: [{ secretRef: { name: mail, optional: true } }] # up.sh makes it. Without it there is no email
+          ports: [{ containerPort: 8001 }]
+          # "ready" asks routing, so a new copy only gets requests once it can answer them. After that only "alive" counts:
+          # if routing has trouble, taking every copy of this service away as well would only make it worse.
+          startupProbe: { httpGet: { path: /ready, port: 8001 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 90 }
+          readinessProbe: { httpGet: { path: /alive, port: 8001 }, periodSeconds: 3, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /alive, port: 8001 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 200m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]

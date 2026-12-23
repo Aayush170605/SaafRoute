@@ -6,6 +6,7 @@ Nothing in `data/raw/` is in Git. `./start.sh` rebuilds what the map needs, and 
 | Data | Source | Licence or credit | Used for |
 |---|---|---|---|
 | Roads | OpenStreetMap, downloaded with OSMnx on 21 Dec 2026 | ODbL. "(c) OpenStreetMap contributors" | Routes, road types, traffic signals |
+| Private lanes | OpenStreetMap, asked with Overpass on 23 Dec 2026 | ODbL, same credit | Starting and ending a trip at the real gate |
 | Live air | OpenAQ API v3, station 6984 (Hebbal, KSPCB) | Credit OpenAQ, CPCB and KSPCB | Current PM2.5 |
 | Air history | [Vonter/india-cpcb-aqi](https://github.com/Vonter/india-cpcb-aqi), hourly file, release of 18 Dec 2026 | ODbL. Credit CPCB | Hourly patterns, forecast training |
 | Air by road type | [CSTEP and ILK Labs mobile survey](https://cstep.in/wp-content/uploads/2025/07/CSTEP_RR_mobile_monitoring_final.pdf), May 2019 to March 2020 | Credit CSTEP and ILK Labs | PM2.5, soot and ultrafine particle factors |
@@ -13,6 +14,9 @@ Nothing in `data/raw/` is in Git. `./start.sh` rebuilds what the map needs, and 
 | Average speed | [TomTom Traffic Index 2025](https://www.tomtom.com/traffic-index/city/bengaluru), whole city | Credit TomTom | Setting "usual" and "jammed" speeds |
 | Noise | [Hebbal Junction, 2026](https://www.ijfmr.com/papers/2026/4/85964.pdf) and [three residential sites](https://czasopisma.pan.pl//Content/123483/PDF/aoa.2022.141644.pdf) | Credit the authors | Which road types count as noisy |
 | GPS drives | Public tracks on OpenStreetMap | Credit OpenStreetMap contributors | Real speeds, still collecting |
+| Weather | [Open-Meteo](https://open-meteo.com), hourly since 2024 | CC BY 4.0. Credit Open-Meteo | Temperature, humidity and wind for the forecast |
+| Traffic notices | `data/notices.jsonl`: 10 real events in our own words, with links, and 90 written by us | Ours | Testing the incident agent (D32) |
+| Questions | `data/requests.jsonl`: 50, all written by us | Ours | Testing the trip assistant |
 | Place names | OpenStreetMap, 21 Dec 2026 | ODbL, same credit as roads | Search box |
 
 Sources we tested and rejected are in `decisions.md`, D7.
@@ -43,7 +47,7 @@ PM2.5, humidity and wind from the same station still move normally.
 
 - The temperature test above uses only days when the sensor was moving.
 - The forecast (CP-27) can't use Hebbal's temperature. Its whole test period, June 2026 onwards, is
-  affected. Hombegowda Nagar, Bapuji Nagar and Jayanagar have the best temperature records for that period.
+  affected. It uses the weather from Open-Meteo instead, which has no gaps.
 
 ## PM2.5 at Hebbal
 
@@ -63,6 +67,11 @@ PM2.5, humidity and wind from the same station still move normally.
 - Only 3% of segments have a speed limit, so speeds are estimates (`decisions.md`, D8).
 - Turn restrictions are not used yet, so some routes may include a turn that isn't allowed.
 - Only 129 signals are mapped. Some real ones are probably missing.
+- **Private lanes** are added beside this public map, which stays as it is (`decisions.md`, D41): 1,860 private grounds, from college campuses to
+  apartment blocks, with about 17,700 one-way pieces. The files for routing hold 41,841 junctions and 104,250 pieces. That includes 7,154 copies of public
+  road, which join a gate to the exact spot where it meets the street. Lanes have the speed, air and noise of a residential street, or the highway's air beside
+  a highway, and no crash number, because the police don't write down crashes there.
+- A gate that nobody has drawn on OpenStreetMap is a gate we don't know. Then a trip can still start on the wrong side of a wall.
 
 ## Police crash reports
 
@@ -114,5 +123,5 @@ December 2026, made from the air archive above. Each comes from 63 to 93 reading
 
 ## What we keep about people
 
-Keycloak keeps the email address and password. The recommendation service keeps your priorities, under a number that
-isn't your name. The environment service keeps the problems you report, with that number. Trips are not kept.
+Keycloak keeps the email address and password. The recommendation service keeps the name you gave (or none), the order of your four
+tags and your time limit, under a number and never with your email address. The environment service keeps the problems you report, with that number. Trips are not kept.

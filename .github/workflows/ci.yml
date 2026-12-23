@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
       - name: Format
-        run: test -z "$(gofmt -l services proto | tee /dev/stderr)"
+        run: test -z "$(gofmt -l services proto tests | tee /dev/stderr)"
       - run: go vet ./...
       - name: Tests, including 1,000 trips against Dijkstra
         run: go test -race ./...
@@ -30,18 +30,30 @@ jobs:
         env: { POSTGRES_PASSWORD: local-only, POSTGRES_DB: saafroute }
         ports: ["5433:5432"]
         options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+      kafka:
+        image: apache/kafka:4.4.0
+        ports: ["9092:9092"]
     env:
+      TEST_ADMIN_URL: postgresql://postgres:local-only@127.0.0.1:5433/postgres
+      TEST_KAFKA: 127.0.0.1:9092
       TEST_DATABASE_URL: postgresql://environment:local-only@127.0.0.1:5433/saafroute
       TEST_RECOMMENDATION_DATABASE_URL: postgresql://recommendation:local-only@127.0.0.1:5433/saafroute
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: { python-version: "3.12", cache: pip, cache-dependency-path: "**/requirements.txt" }
+      - uses: actions/setup-go@v7 # one test needs a Kafka that it can stop, and that small program is in Go
+        with: { go-version-file: go.mod }
       - run: pip install -r services/requirements.txt
-      - run: ruff check services prototype tests deploy
+      - run: ruff check services prototype tests deploy ml
       - name: Create the database users, as on a laptop
-        run: psql postgresql://postgres:local-only@127.0.0.1:5433/saafroute -v ON_ERROR_STOP=1 -f deploy/compose/setup.sql
-      - run: python -m pytest -q services prototype
+        run: psql postgresql://postgres:local-only@127.0.0.1:5433/saafroute -v ON_ERROR_STOP=1 -f deploy/compose/setup.sql -f deploy/compose/viewer.sql
+      - name: Tests
+        shell: bash # this shell stops when pytest fails, although "tee" doesn't
+        run: python -m pytest -q services prototype 2>&1 | tee tests.log
+      - name: Show the names of failed tests on the page of the run
+        if: failure()
+        run: grep -E "^(FAILED|ERROR)" tests.log | sed "s/^/::error::/"
 
   web:
     runs-on: ubuntu-latest
@@ -54,10 +66,20 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # Is every Kubernetes file correct? Nothing is started here.
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+      - run: deploy/kind/check.sh
+
   images:
     runs-on: ubuntu-latest
     strategy:
-      matrix: { file: [services/gateway/Dockerfile, services/routing/Dockerfile, services/recommendation/Dockerfile, services/environment/Dockerfile] }
+      matrix: { file: [services/gateway/Dockerfile, services/routing/Dockerfile, services/recommendation/Dockerfile, services/environment/Dockerfile, services/agents/Dockerfile] }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

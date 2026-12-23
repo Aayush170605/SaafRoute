@@ -15,14 +15,17 @@ def is_valid(value):
     return value is not None and 0 < value <= 500
 
 
-def fetch_live():
+def key():
     load_dotenv(config.ROOT / ".env")
-    key = (os.environ.get("OPENAQ_API_KEY") or "").strip()
-    if not key:
+    return (os.environ.get("OPENAQ_API_KEY") or "").strip()
+
+
+def fetch_live():
+    if not key():
         return None, "add OPENAQ_API_KEY to .env to get live air"
     try:
         reply = requests.get(f"https://api.openaq.org/v3/locations/{STATION}/latest",
-                             headers={"X-API-Key": key}, timeout=15)
+                             headers={"X-API-Key": key()}, timeout=15)
         reply.raise_for_status()
         for row in reply.json()["results"]:
             if row["sensorsId"] == SENSOR and is_valid(row["value"]):

@@ -68,5 +68,6 @@ export async function token(): Promise<string | null> {
 }
 
 export const signIn = () => manager!.signinRedirect();
+export const signUp = () => manager!.signinRedirect({ prompt: "create" }); // opens Keycloak's page for a new account at once
 export const signOut = () => manager!.signoutRedirect();
 export const forgetSignIn = async () => { await manager?.removeUser(); };

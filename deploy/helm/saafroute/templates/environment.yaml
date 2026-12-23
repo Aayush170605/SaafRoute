@@ -1,0 +1,152 @@
+# Four programs from one image: the web API (places, best time, reports), the small door for the agents, the worker that
+# makes road costs, and the hourly look for a new air reading. If all of them stop, routes keep working with the costs that routing already has.
+{{- define "saafroute.environment-settings" -}}
+- { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: passwords, key: ENVIRONMENT_PASSWORD } } }
+- { name: DATABASE_URL, value: "postgresql://environment:$(DB_PASSWORD)@db:5432/saafroute" }
+- { name: KAFKA_BROKERS, value: "kafka:9092" }
+- { name: DATA_DIR, value: /road-data }
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata: { name: environment }
+spec:
+  selector: { app: environment }
+  ports: [{ port: 8002 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: environment }
+spec:
+  replicas: 1
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: environment } }
+  template:
+    metadata: { labels: { app: environment } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      terminationGracePeriodSeconds: 25
+      containers:
+        - name: environment
+          image: saafroute/environment:{{ .Values.images.environment }}
+          {{- include "saafroute.container" . | nindent 10 }}
+          {{- include "saafroute.goodbye" . | nindent 10 }}
+          env:
+            {{- include "saafroute.environment-settings" . | nindent 12 }}
+            {{- include "saafroute.watching" . | nindent 12 }}
+          ports: [{ containerPort: 8002 }]
+          startupProbe: { httpGet: { path: /ready, port: 8002 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 60 }
+          readinessProbe: { httpGet: { path: /alive, port: 8002 }, periodSeconds: 3, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /alive, port: 8002 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts:
+            - { name: road-data, mountPath: /road-data, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: road-data, persistentVolumeClaim: { claimName: road-data, readOnly: true } }
+        - { name: tmp, emptyDir: {} }
+---
+# The only part of this service that the agents can call. It can look and propose, but not approve.
+apiVersion: v1
+kind: Service
+metadata: { name: for-agents }
+spec:
+  selector: { app: for-agents }
+  ports: [{ port: 8003 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: for-agents }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: for-agents } }
+  template:
+    metadata: { labels: { app: for-agents } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      containers:
+        - name: for-agents
+          image: saafroute/environment:{{ .Values.images.environment }}
+          command: [uvicorn, "services.environment.for_agents:app", --host, 0.0.0.0, --port, "8003", --log-level, warning, --no-access-log]
+          {{- include "saafroute.container" . | nindent 10 }}
+          env:
+            {{- include "saafroute.environment-settings" . | nindent 12 }}
+            {{- include "saafroute.watching" . | nindent 12 }}
+          ports: [{ containerPort: 8003 }]
+          startupProbe: { httpGet: { path: /alive, port: 8003 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 60 }
+          livenessProbe: { httpGet: { path: /alive, port: 8003 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts:
+            - { name: road-data, mountPath: /road-data, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: road-data, persistentVolumeClaim: { claimName: road-data, readOnly: true } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: environment-worker }
+spec:
+  replicas: 1
+  strategy: { type: Recreate } # never two at once, because each would make its own version of the costs
+  selector: { matchLabels: { app: environment-worker } }
+  template:
+    metadata: { labels: { app: environment-worker } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      containers:
+        - name: worker
+          image: saafroute/environment:{{ .Values.images.environment }}
+          command: [python, -m, services.environment.worker]
+          {{- include "saafroute.container" . | nindent 10 }}
+          env:
+            {{- include "saafroute.environment-settings" . | nindent 12 }}
+            - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - { name: FETCH_HERE, value: "no" } # the CronJob below does it
+            - { name: SAVE_FILES, value: "no" }
+            - { name: HEARTBEAT, value: /tmp/alive }
+            {{- include "saafroute.watching" . | nindent 12 }}
+          # It has no web address to ask. Instead it touches a file in every round. If that file gets old, it is stuck.
+          livenessProbe:
+            exec: { command: [sh, -c, 'test $(($(date +%s) - $(stat -c %Y /tmp/alive))) -lt 120'] }
+            initialDelaySeconds: 120
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { memory: 900Mi } }
+          volumeMounts:
+            - { name: road-data, mountPath: /road-data, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: road-data, persistentVolumeClaim: { claimName: road-data, readOnly: true } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: environment-fetch }
+spec:
+  schedule: "{{ .Values.environment.fetchAt }}"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 3 # try again a few times, waiting longer each time. Then the next hour gets its turn
+      activeDeadlineSeconds: 600
+      template:
+        metadata: { labels: { app: environment-fetch } }
+        spec:
+          {{- include "saafroute.pod" . | nindent 10 }}
+          restartPolicy: Never
+          containers:
+            - name: fetch
+              image: saafroute/environment:{{ .Values.images.environment }}
+              command: [python, -m, services.environment.fetch]
+              {{- include "saafroute.container" . | nindent 14 }}
+              env:
+                {{- include "saafroute.environment-settings" . | nindent 16 }}
+                - name: OPENAQ_API_KEY
+                  valueFrom: { secretKeyRef: { name: openaq, key: OPENAQ_API_KEY, optional: true } }
+                {{- include "saafroute.watching" . | nindent 16 }}
+              resources: { requests: { cpu: 50m, memory: 160Mi }, limits: { memory: 400Mi } }
+              volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          volumes: [{ name: tmp, emptyDir: {} }]

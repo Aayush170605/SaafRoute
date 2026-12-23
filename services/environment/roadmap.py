@@ -1,7 +1,7 @@
 """The road map as plain arrays, one entry per road segment. That makes one search take about 20 milliseconds.
 
-The Go service finds the routes people see. This one is used to set the speeds, and in tests to check that Go
-gets the same answers.
+The Go service finds the routes people see. The search in here is only used to set the speeds and for the first test of the idea
+(prototype/gate.py). It drives on public roads only. The lanes are carried along for the Go service.
 """
 import geopandas as gpd
 import numpy as np
@@ -14,6 +14,8 @@ from . import config
 
 class RoadMap:
     def __init__(self, junctions, edges):
+        if "lane" not in edges:                 # a map that was built without lanes (lanes.py)
+            edges = edges.assign(lane=0, copy_of=-1)
         self.edges = edges
         self.lines = edges.geometry.to_numpy()
         self.lines_metres = edges.geometry.to_crs(config.METRES).to_numpy()
@@ -21,6 +23,8 @@ class RoadMap:
         self.start = edges["u"].map(number).to_numpy()
         self.end = edges["v"].map(number).to_numpy()
         self.size = len(junctions)
+        self.lane = edges["lane"].to_numpy()                        # 0 on a public road
+        self.public = self.start[self.lane == 0].max() + 1          # the junctions of the public map have the first numbers
         self.metres = edges["length"].to_numpy()
         self.crashes = edges["crash_risk"].to_numpy()
         self.signal = edges["ends_at_signal"].to_numpy()
@@ -29,10 +33,10 @@ class RoadMap:
         self.air_kind = np.where(edges["beside_major"], "major", self.kind)
         points = gpd.GeoSeries(gpd.points_from_xy(junctions["x"], junctions["y"]), crs=4326).to_crs(config.METRES)
         self.points = np.column_stack([points.x, points.y])
-        self.finder = cKDTree(self.points)
+        self.finder = cKDTree(self.points[:self.public])
 
     def nearest(self, lat, lon):
-        """-> (junction number, metres away)"""
+        """-> (number of the nearest public junction, metres away)"""
         point = gpd.GeoSeries(gpd.points_from_xy([lon], [lat]), crs=4326).to_crs(config.METRES)
         gap, junction = self.finder.query([point.x[0], point.y[0]])
         return int(junction), float(gap)
@@ -56,6 +60,7 @@ class RoadMap:
         """Segment numbers of the cheapest route, or None if there is no way through."""
         # Two roads can join the same two junctions. Sort by cost and keep the cheaper one.
         order = np.lexsort((cost, self.end, self.start))
+        order = order[self.lane[order] == 0]
         a, b = self.start[order], self.end[order]
         first = np.ones(len(order), dtype=bool)
         first[1:] = (a[1:] != a[:-1]) | (b[1:] != b[:-1])
@@ -81,9 +86,9 @@ class RoadMap:
 
 
 def random_trips(road_map, count=100, seed=42):
-    """Pairs of random junctions 3 to 12 km apart, away from the edge of the map."""
+    """Pairs of random public junctions 3 to 12 km apart, away from the edge of the map."""
     rng = np.random.default_rng(seed)
-    x, y = road_map.points.T
+    x, y = road_map.points[:road_map.public].T
     inner = np.flatnonzero((x > x.min() + 1000) & (x < x.max() - 1000) & (y > y.min() + 1000) & (y < y.max() - 1000))
     pairs = []
     while len(pairs) < count:

@@ -75,8 +75,8 @@ func start(t *testing.T) *world {
 			{"kid": "ours", "kty": "RSA", "use": "sig", "alg": "RS256", "n": n, "e": e}}})
 	}))
 	t.Cleanup(w.keycloak.Close)
-	w.config = &Config{Recommendation: service("recommendation"), Environment: service("environment"),
-		Tokens: auth.NewChecker(issuer, "saafroute-api", auth.NewKeys(w.keycloak.URL)), Issuer: issuer, Client: "web",
+	w.config = &Config{Recommendation: service("recommendation"), Environment: service("environment"), Agents: service("agents"),
+		Tokens: auth.NewChecker(issuer, "saafroute-api", auth.NewKeys(w.keycloak.URL)), Issuer: issuer, Client: "web", PerMinute: PerMinute,
 		Memory: &limit.Memory{Now: time.Now}, Shared: &limit.Redis{Client: redis.NewClient(&redis.Options{Addr: w.redis.Addr(), MaxRetries: -1})}}
 	w.Server = httptest.NewServer(w.config.Handler())
 	t.Cleanup(w.Close)
@@ -140,7 +140,10 @@ func TestEveryCallWithEveryKindOfVisitor(t *testing.T) {
 		{"GET", "/api/incidents/waiting", "environment", 401, 403, 200},
 		{"POST", report + "/approve", "environment", 401, 403, 200},
 		{"POST", report + "/reject", "environment", 401, 403, 200},
-		{"POST", "/api/assistant", "", 401, 501, 501},
+		{"POST", report + "/end", "environment", 401, 403, 200},
+		{"POST", "/api/assistant", "agents", 401, 200, 200},
+		{"POST", "/api/notices", "agents", 401, 403, 200},
+		{"GET", "/api/notices", "agents", 401, 403, 200},
 	}
 	w := start(t)
 	if len(calls) != len(w.config.rules()) {
@@ -245,7 +248,7 @@ func TestOurServicesHearTheTruthAboutWhoIsAsking(t *testing.T) {
 func TestLimitPerPersonPerMinute(t *testing.T) {
 	w := start(t)
 	ravi, asha := token(good("ravi", "user")), token(good("asha", "user"))
-	for i := range perMinute {
+	for i := range PerMinute {
 		if code, body, _ := w.ask(t, "GET", "/api/places", ravi); code != 200 {
 			t.Fatalf("request %d: %d %s", i+1, code, body)
 		}
@@ -307,7 +310,7 @@ func TestWhenRedisStopsPeopleCanStillPlanButNotSendEmail(t *testing.T) {
 	if code, _, _ := w.ask(t, "POST", "/api/me/send-route", ravi); code != 503 {
 		t.Errorf("email: %d", code)
 	}
-	for range perMinute {
+	for range PerMinute {
 		w.ask(t, "GET", "/api/places", ravi)
 	}
 	if code, _, _ := w.ask(t, "GET", "/api/places", ravi); code != 429 {
@@ -410,5 +413,46 @@ func TestMadeUpKeyNamesDontFloodKeycloak(t *testing.T) {
 	}
 	if asked != 1 {
 		t.Errorf("asked %d times", asked)
+	}
+}
+
+// The program behind /database asks for a name and a password itself. The gateway must carry both ways unchanged.
+func TestTheDatabasePageIsPassedOnOnlyWhereItIsSwitchedOn(t *testing.T) {
+	w := start(t)
+	if code, _, _ := w.ask(t, "GET", "/database/", ""); code != 404 {
+		t.Fatalf("switched off, but answered %d", code)
+	}
+	var paths []string
+	viewer := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) {
+		paths = append(paths, q.URL.RequestURI())
+		if name, password, _ := q.BasicAuth(); name != "me@example.com" || password != "123" {
+			rw.Header().Set("WWW-Authenticate", `Basic realm="tables"`)
+			rw.WriteHeader(401)
+		}
+	}))
+	defer viewer.Close()
+	w.config.DatabasePage, _ = url.Parse(viewer.URL)
+	gateway := httptest.NewServer(w.config.Handler())
+	defer gateway.Close()
+
+	reply, err := http.Get(gateway.URL + "/database") // without the last slash, as people type it
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply.Body.Close()
+	if reply.StatusCode != 401 || !strings.HasPrefix(reply.Header.Get("WWW-Authenticate"), "Basic") {
+		t.Fatalf("without a password: %d %v", reply.StatusCode, reply.Header)
+	}
+	q, _ := http.NewRequest("GET", gateway.URL+"/database/api/tables/environment.roads/rows?limit=2", nil)
+	q.SetBasicAuth("me@example.com", "123")
+	if reply, err = http.DefaultClient.Do(q); err != nil {
+		t.Fatal(err)
+	}
+	reply.Body.Close()
+	if reply.StatusCode != 200 || reply.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("with the password: %d %v", reply.StatusCode, reply.Header)
+	}
+	if got := strings.Join(paths, " "); got != "/database/ /database/api/tables/environment.roads/rows?limit=2" {
+		t.Fatalf("the program was asked for %s", got)
 	}
 }

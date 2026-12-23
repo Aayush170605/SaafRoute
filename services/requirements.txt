@@ -1,6 +1,7 @@
 # Everything needed to develop and test the Python services together. Each service's image installs only its own list.
 -r environment/requirements.txt
 -r recommendation/requirements.txt
+-r agents/requirements.txt
 
 # tests and checks
 pytest==9.0.2

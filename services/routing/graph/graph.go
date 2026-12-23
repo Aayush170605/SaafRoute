@@ -16,7 +16,7 @@ import (
 const (
 	Major, Arterial, Residential = 0, 1, 2
 
-	flagSignal, flagOneWay, flagBesideMajor = 1, 2, 4
+	flagSignal, flagOneWay, flagBesideMajor, flagCopy = 1, 2, 4, 8
 
 	earthRadius = 6371008.8 // metres
 )
@@ -45,12 +45,16 @@ type Graph struct {
 	Metres    []float32
 	Kind      []uint8
 
+	// Lane is 0 on a public road. On a private one, inside a campus or a gated layout, it is the number of its group. A trip may
+	// only use the groups where it starts or ends (docs/decisions.md, D41).
+	Lane []int32
+
 	flags            []uint8
 	name             []int32
 	names            []string
 	lineStart        []int32
 	lineLat, lineLon []int32
-	junctions        *grid
+	squares          *grid
 }
 
 func Load(data []byte) (*Graph, error) {
@@ -68,7 +72,7 @@ func Load(data []byte) (*Graph, error) {
 	lat, lon := f.Ints("junction_lat"), f.Ints("junction_lon")
 	g := &Graph{ID: facts.MapID, names: facts.Names,
 		FirstRoad: f.Ints("first_road"), To: f.Ints("to"), Metres: f.Floats("metres"), Kind: f.Bytes("kind"),
-		flags: f.Bytes("flags"), name: f.Ints("name"),
+		Lane: f.Ints("lane"), flags: f.Bytes("flags"), name: f.Ints("name"),
 		lineStart: f.Ints("line_start"), lineLat: f.Ints("line_lat"), lineLon: f.Ints("line_lon")}
 	if err := g.check(len(lat), len(lon)); err != nil {
 		return nil, fmt.Errorf("bad road map: %w", err)
@@ -83,7 +87,7 @@ func Load(data []byte) (*Graph, error) {
 			g.From[r] = int32(j)
 		}
 	}
-	g.junctions = newGrid(lat, lon)
+	g.squares = newGrid(g)
 	return g, nil
 }
 
@@ -93,7 +97,7 @@ func (g *Graph) check(lats, lons int) error {
 	if lats == 0 || lats != lons || len(g.FirstRoad) != lats+1 || roads == 0 {
 		return errors.New("junction arrays don't match")
 	}
-	if len(g.Metres) != roads || len(g.Kind) != roads || len(g.flags) != roads || len(g.name) != roads || len(g.lineStart) != roads+1 {
+	if len(g.Metres) != roads || len(g.Kind) != roads || len(g.Lane) != roads || len(g.flags) != roads || len(g.name) != roads || len(g.lineStart) != roads+1 {
 		return errors.New("road arrays don't match")
 	}
 	if g.FirstRoad[0] != 0 || int(g.FirstRoad[lats]) != roads || g.lineStart[0] != 0 ||
@@ -121,15 +125,13 @@ func (g *Graph) Name(road int32) string      { return g.names[g.name[road]] }
 func (g *Graph) OneWay(road int32) bool      { return g.flags[road]&flagOneWay != 0 }
 func (g *Graph) BesideMajor(road int32) bool { return g.flags[road]&flagBesideMajor != 0 }
 
+// Copy is true for a piece of a public road that belongs to a lane. It leads from the gate to the next junction.
+func (g *Graph) Copy(road int32) bool { return g.flags[road]&flagCopy != 0 }
+
 // Line gives the shape of a road as latitude and longitude, in driving order.
 func (g *Graph) Line(road int32) (lat, lon []int32) {
 	a, b := g.lineStart[road], g.lineStart[road+1]
 	return g.lineLat[a:b], g.lineLon[a:b]
-}
-
-// Nearest finds the closest junction to a place, and how many metres away it is.
-func (g *Graph) Nearest(lat, lon float64) (junction int32, metres float64) {
-	return g.junctions.nearest(g.Points, lat, lon)
 }
 
 // Point2 is a latitude and longitude in degrees.

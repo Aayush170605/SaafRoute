@@ -7,8 +7,6 @@ import shapely
 from . import config
 
 RAW_FILE = config.RAW / "roads_raw.graphml"
-# The main server is often full, so try a mirror too. Both serve the same OpenStreetMap data.
-SERVERS = ["https://overpass-api.de/api", "https://maps.mail.ru/osm/tools/overpass/api"]
 
 
 def download():
@@ -18,7 +16,7 @@ def download():
     config.RAW.mkdir(parents=True, exist_ok=True)
     ox.settings.use_cache = False
     ox.settings.overpass_rate_limit = False
-    for server in reversed(SERVERS):
+    for server in reversed(config.OSM_SERVERS):
         ox.settings.overpass_url = server
         try:
             graph = ox.graph_from_bbox(config.BOX, network_type="drive", simplify=False,
@@ -77,5 +75,5 @@ def build():
         "ends_at_signal": table["v"].map(nodes["signal"].eq(True)),
     }, geometry=table.geometry, crs=4326)
     edges["beside_major"] = beside_major(edges)
-    junctions = nodes[["y", "x", "geometry"]].reset_index()
+    junctions = nodes[["y", "x"]].reset_index()
     return junctions, edges

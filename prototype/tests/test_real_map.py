@@ -17,12 +17,13 @@ def real():
 
 
 def test_routes_match_a_separate_library(real):
-    """Same cost as NetworkX's Dijkstra on 100 random trips, on random mixes of the costs."""
+    """Same cost as NetworkX's Dijkstra on 100 random trips, on random mixes of the costs. Both use public roads only."""
     road_map, costs = real
     rng = np.random.default_rng(7)
     mix = sum(w * costs[f] / costs[f].mean() for f, w in zip(("minutes", "soot", "crashes"), rng.random(3)))
     graph = nx.MultiDiGraph()
-    graph.add_weighted_edges_from(zip(road_map.start.tolist(), road_map.end.tolist(), mix.tolist()))
+    public = road_map.lane == 0
+    graph.add_weighted_edges_from(zip(road_map.start[public].tolist(), road_map.end[public].tolist(), mix[public].tolist()))
     for a, b in random_trips(road_map, count=100, seed=1):
         ours = mix[road_map.cheapest(a, b, mix)].sum()
         assert ours == pytest.approx(nx.bidirectional_dijkstra(graph, a, b)[0], rel=1e-9)
@@ -42,4 +43,6 @@ def test_every_road_has_every_cost(real):
     road_map, costs = real
     for name, values in costs.items():
         assert np.isfinite(values).all() and (values >= 0).all(), name
-    assert (costs["minutes"] > 0).all() and (costs["crashes"] > 0).all()
+    # The police only write down crashes on public roads. A lane that is a copy of a piece of public road has its crashes too
+    public = (road_map.lane == 0) | (road_map.edges["copy_of"] >= 0)
+    assert (costs["minutes"] > 0).all() and (costs["crashes"][public] > 0).all() and (costs["crashes"][~public] == 0).all()

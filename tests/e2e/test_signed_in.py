@@ -21,8 +21,8 @@ from deploy.keycloak import setup
 WEB, KEYCLOAK, MAILPIT = "http://localhost:8000", "http://localhost:8180/realms/saafroute", "http://localhost:8126"
 PASSWORD = "local-only-demo"
 YELAHANKA, MANYATA = {"lat": 13.1007, "lon": 77.5963}, {"lat": 13.0484, "lon": 77.6207}
-RAVI = {"ranking": ["air", "safety", "noise", "time"], "limit": 0.3}
-ASHA = {"ranking": ["time", "air", "safety", "noise"], "limit": 0.1}
+RAVI = {"name": "Ravi", "ranking": ["quietest", "cleanest", "fastest", "shortest"], "limit": 0.3}
+ASHA = {"name": "Asha", "ranking": ["fastest", "cleanest", "quietest", "shortest"], "limit": 0.1}
 
 
 def running():
@@ -89,20 +89,21 @@ def test_the_phase_3_gate_two_people_get_different_routes_for_the_same_trip(call
     found = 0
     for traffic in ("quiet", "usual", "jammed"):
         picks = {}
-        for who, priorities in (("ravi", RAVI), ("asha", ASHA)):
-            assert call(who, "PUT", "/me/preferences", priorities).status_code == 200
+        for who, answers in (("ravi", RAVI), ("asha", ASHA)):
+            assert call(who, "PUT", "/me/preferences", answers).status_code == 200
             answer = call(who, "POST", "/routes", {"start": YELAHANKA, "end": MANYATA, "traffic": traffic}).json()
             assert answer["priorities"]["source"] == "yours"
-            picks[who] = answer["routes"][answer["recommended"]]
+            picks[who] = answer["routes"][0]
+            assert picks[who]["tags"][0] == answers["ranking"][0]       # what they put first comes first
         found += picks["ravi"]["line"] != picks["asha"]["line"]
     assert found
 
 
-def test_nobody_sees_another_persons_priorities(call):
+def test_nobody_sees_another_persons_answers(call):
     call("ravi", "PUT", "/me/preferences", RAVI)
     call("asha", "PUT", "/me/preferences", ASHA)
-    assert call("ravi", "GET", "/me/preferences").json()["ranking"] == RAVI["ranking"]
-    assert call("asha", "GET", "/me/preferences").json()["ranking"] == ASHA["ranking"]
+    assert call("ravi", "GET", "/me/preferences").json() == {**RAVI, "saved": True}
+    assert call("asha", "GET", "/me/preferences").json() == {**ASHA, "saved": True}
     assert call(None, "GET", "/me/preferences").status_code == 401
 
 
@@ -112,13 +113,14 @@ def test_a_new_person_signs_up_with_only_an_email_and_a_password():
     if not requests.get(f"{WEB}/api/config", timeout=5).json()["test_inbox"]:
         pytest.skip("real email is set up, so a new person must confirm their address first")
     email = f"new-{secrets.token_hex(4)}@example.com"
-    admin = setup.Admin()
+    admin = setup.open_admin()
     try:
         headers = {"Authorization": f"Bearer {sign_in(email, "123", new=True)['access_token']}"}
         assert requests.get(f"{WEB}/api/me/preferences", headers=headers, timeout=10).json()["saved"] is False
         trip = {"start": YELAHANKA, "end": MANYATA, "traffic": "usual"}
-        stops = requests.post(f"{WEB}/api/routes", json=trip, headers=headers, timeout=10).json()["routes"][0]["stops"]
-        assert requests.post(f"{WEB}/api/me/send-route", json={**trip, "stops": stops}, headers=headers, timeout=10).status_code == 200
+        route = requests.post(f"{WEB}/api/routes", json=trip, headers=headers, timeout=10).json()["routes"][0]
+        asked = {**trip, "tags": route["tags"], "stops": route["stops"]}
+        assert requests.post(f"{WEB}/api/me/send-route", json=asked, headers=headers, timeout=10).status_code == 200
         sign_in(email, "123")                           # and they can come back later
     finally:
         for user in admin("GET", f"/saafroute/users?email={email}&exact=true"):
@@ -127,7 +129,7 @@ def test_a_new_person_signs_up_with_only_an_email_and_a_password():
 
 def test_nobody_is_left_waiting_for_an_email_that_never_arrives():
     """In a realm of its own (a separate set of accounts), so it can't touch anyone's real account."""
-    admin, realm = setup.Admin(), f"test-{secrets.token_hex(4)}"
+    admin, realm = setup.open_admin(), f"test-{secrets.token_hex(4)}"
     admin("POST", "", {"realm": realm, "enabled": True})
     try:
         here, password = f"/{realm}", [{"type": "password", "value": "123", "temporary": False}]
@@ -169,8 +171,8 @@ def test_a_report_is_approved_by_a_reviewer_and_never_shows_who_sent_it(call):
 def test_a_route_is_emailed_to_the_signed_in_person(call):
     trip = {"start": YELAHANKA, "end": MANYATA, "traffic": "usual"}
     answer = call("ravi", "POST", "/routes", trip).json()
-    route = answer["routes"][answer["recommended"]]
-    sent = call("ravi", "POST", "/me/send-route", {**trip, "stops": route["stops"]})
+    route = answer["routes"][0]
+    sent = call("ravi", "POST", "/me/send-route", {**trip, "tags": route["tags"], "stops": route["stops"], "limit": answer["priorities"]["limit"]})
     if sent.status_code == 429:
         pytest.skip("five emails were already sent this hour, so the limit works")
     assert sent.status_code == 200, sent.text

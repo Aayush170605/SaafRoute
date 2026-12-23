@@ -1,0 +1,72 @@
+# Who may call whom. First nobody may call anything. Then each part names its callers.
+#
+# This matters because recommendation and environment believe the user name that the gateway puts in a request (D20). If any
+# other program could call them, it could pretend to be anyone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: nobody-by-default }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+{{- $rules := list
+  (dict "to" "routing" "ports" (list 50051) "from" (list "recommendation"))
+  (dict "to" "recommendation" "ports" (list 8001) "from" (list "gateway"))
+  (dict "to" "environment" "ports" (list 8002) "from" (list "gateway" "recommendation"))
+  (dict "to" "agents" "ports" (list 8004) "from" (list "gateway"))
+  (dict "to" "for-agents" "ports" (list 8003) "from" (list "agents-worker"))
+  (dict "to" "db" "ports" (list 5432) "from" (list "recommendation" "environment" "environment-worker" "environment-fetch" "for-agents" "agents" "agents-worker" "keycloak"))
+  (dict "to" "redis" "ports" (list 6379) "from" (list "gateway" "routing" "environment-worker"))
+  (dict "to" "kafka" "ports" (list 9092) "from" (list "recommendation" "routing" "environment-worker" "kafka"))
+  (dict "to" "prometheus" "ports" (list 9090) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "for-agents" "agents" "agents-worker" "grafana"))
+  (dict "to" "jaeger" "ports" (list 4318 16686) "from" (list "gateway" "routing" "recommendation" "environment" "environment-worker" "environment-fetch" "for-agents" "agents" "agents-worker" "grafana"))
+  (dict "to" "mailpit" "ports" (list 1025) "from" (list "recommendation" "keycloak"))
+}}
+{{- range $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: to-{{ .to }} }
+spec:
+  podSelector: { matchLabels: { app: {{ .to }} } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: {{ .from | toJson }} }] } }]
+      ports: [{{ range $i, $p := .ports }}{{ if $i }}, {{ end }}{ port: {{ $p }} }{{ end }}]
+{{- end }}
+{{- range $to, $port := dict "gateway" 8000 "keycloak" 8080 "grafana" 3000 "mailpit" 8025 }}
+---
+# People open this one in a browser.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: people-to-{{ $to }} }
+spec:
+  podSelector: { matchLabels: { app: {{ $to }} } }
+  policyTypes: [Ingress]
+  ingress: [{ ports: [{ port: {{ $port }} }] }]
+{{- end }}
+---
+# The agents read text that strangers wrote, so they get the least. Each may find addresses, use its own tables, send traces and
+# ask a language model on the internet. Besides that, the worker reaches the small door where it can look and propose, and the
+# trip assistant reaches the public API, like any visitor. Neither can reach a place where a road gets approved.
+{{- range $who, $to := dict "agents" (dict "app" "gateway" "port" 8000) "agents-worker" (dict "app" "for-agents" "port" 8003) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: from-{{ $who }} }
+spec:
+  podSelector: { matchLabels: { app: {{ $who }} } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: {{ $to.app }} } } }]
+      ports: [{ port: {{ $to.port }} }]
+    - to: [{ podSelector: { matchLabels: { app: db } } }]
+      ports: [{ port: 5432 }]
+    - to: [{ podSelector: { matchLabels: { app: prometheus } } }]
+      ports: [{ port: 9090 }]
+    - to: [{ podSelector: { matchLabels: { app: jaeger } } }]
+      ports: [{ port: 4318 }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16] } }]
+      ports: [{ port: 443 }]
+{{- end }}

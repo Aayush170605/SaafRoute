@@ -1,0 +1,44 @@
+# The only door: the web page and the public API. It checks who is asking, and how often.
+apiVersion: v1
+kind: Service
+metadata: { name: gateway }
+spec:
+  type: NodePort
+  selector: { app: gateway }
+  ports: [{ port: 8000, nodePort: 30800 }] # kind shows this as http://localhost:8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gateway }
+spec:
+  replicas: {{ .Values.gateway.copies }}
+  minReadySeconds: 3
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: gateway } }
+  template:
+    metadata: { labels: { app: gateway } }
+    spec:
+      {{- include "saafroute.pod" . | nindent 6 }}
+      {{- include "saafroute.spread" "gateway" | nindent 6 }}
+      terminationGracePeriodSeconds: 25
+      containers:
+        - name: gateway
+          image: saafroute/gateway:{{ .Values.images.gateway }}
+          {{- include "saafroute.container" . | nindent 10 }}
+          {{- include "saafroute.goodbye" . | nindent 10 }}
+          env:
+            - { name: RECOMMENDATION_URL, value: "http://recommendation:8001" }
+            - { name: ENVIRONMENT_URL, value: "http://environment:8002" }
+            - { name: AGENTS_URL, value: "http://agents:8004" }
+            - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            - { name: OIDC_ISSUER, value: "{{ .Values.signInUrl }}" }
+            # The same keys, but fetched inside the cluster: "localhost" means something else in here.
+            - { name: OIDC_KEYS_URL, value: "http://keycloak:8080/realms/saafroute/protocol/openid-connect/certs" }
+            - { name: TEST_INBOX, value: "{{ .Values.testInbox }}" }
+            - { name: PER_MINUTE, value: "{{ .Values.gateway.perMinute }}" }
+            {{- include "saafroute.watching" . | nindent 12 }}
+          ports: [{ containerPort: 8000 }]
+          startupProbe: { httpGet: { path: /api/ready, port: 8000 }, periodSeconds: 2, timeoutSeconds: 3, failureThreshold: 90 }
+          readinessProbe: { httpGet: { path: /api/alive, port: 8000 }, periodSeconds: 3, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /api/alive, port: 8000 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 100m, memory: 32Mi }, limits: { memory: 128Mi } }

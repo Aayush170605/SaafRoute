@@ -26,8 +26,22 @@ def state_at(at):
 AVERAGE_PM25 = 30.0      # Hebbal's usual level (docs/NUMBERS.md), used only if there was never a reading
 
 
-def make(road_map, order, map_id, speeds, air, version):
-    """-> file contents. `order` is the road order the map file uses."""
+SLOWER = 2.0             # a slow road takes twice as long, and so you also breathe its air and hear its noise for twice as long (start value)
+
+
+def make(road_map, order, map_id, speeds, air, version, problems=()):
+    """-> file contents. `order` is the road order the map file uses. `problems` is what incidents.in_force gives."""
+    closed, slower = np.zeros(len(order), dtype="u1"), np.ones(len(order), dtype="f4")
+    for _, severity, roads in problems:
+        if severity == "closed":
+            closed[roads] = 1
+        else:
+            slower[roads] = SLOWER
+    # A lane has its own copy of the public road at its gate (lanes.py). What happens on the road happens on the copy too.
+    copy_of = road_map.edges["copy_of"].to_numpy()[order]
+    copies, originals = np.flatnonzero(copy_of >= 0), np.argsort(order)[copy_of[copy_of >= 0]]
+    closed[copies], slower[copies] = closed[originals], slower[originals]
+
     arrays = {"crashes": road_map.crashes[order].astype("f4")}
     pm25 = air.get("pm25") or AVERAGE_PM25
     for state, speed in speeds.items():
@@ -38,13 +52,16 @@ def make(road_map, order, map_id, speeds, air, version):
         for name in ("soot", "ultrafine"):      # minutes, counted 1 on a residential road and more elsewhere
             arrays[f"{name}_{state}"] = costs[name][order].astype("f4")
         arrays[f"noisy_{state}"] = costs["noisy_minutes"][order].astype("f4")
+        for name in ("minutes", "pm_a", "pm_b", "soot", "ultrafine", "noisy"):
+            arrays[f"{name}_{state}"] *= slower
+    arrays["closed"] = closed
     bad = [name for name, values in arrays.items() if not (np.isfinite(values).all() and (values >= 0).all())]
     if bad:
         raise ValueError(f"These costs have missing or negative values: {bad}")
     facts = {
         "map_id": map_id, "version": version,
         "created": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-        "pm25": pm25, "pm25_time": air.get("time") or "", "states": list(speeds),
+        "pm25": pm25, "pm25_time": air.get("time") or "", "states": list(speeds), "problems": [p[0] for p in problems],
         "weekday": WEEKDAY, "weekend": WEEKEND,
         "sources": {
             "minutes": "OpenStreetMap lengths; speeds set to TomTom's city average",

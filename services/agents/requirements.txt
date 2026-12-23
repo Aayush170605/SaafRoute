@@ -1,0 +1,17 @@
+# Packages for the agents service. Python 3.12.
+fastapi==0.168.3
+uvicorn==0.58.0
+httpx==0.29.0
+psycopg[binary,pool]==3.3.10
+python-dotenv==1.2.4
+
+# the steps of the incident agent, with saved progress
+langgraph==1.3.5
+langgraph-checkpoint-postgres==3.3.0
+
+# lets AI apps use SaafRoute
+mcp==2.4.0
+
+# traces, for services/shared
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2

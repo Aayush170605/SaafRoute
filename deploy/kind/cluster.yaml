@@ -1,0 +1,14 @@
+# A small Kubernetes inside Docker: one node that manages and two that do the work. up.sh fills in __DATA__.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings: # the same addresses as without Kubernetes, and only for this laptop
+      - { hostPort: 8000, containerPort: 30800, listenAddress: 127.0.0.1 } # SaafRoute
+      - { hostPort: 8180, containerPort: 30180, listenAddress: 127.0.0.1 } # Keycloak
+      - { hostPort: 8126, containerPort: 30126, listenAddress: 127.0.0.1 } # the test inbox
+      - { hostPort: 3300, containerPort: 30300, listenAddress: 127.0.0.1 } # Grafana
+  - role: worker
+    extraMounts: [{ hostPath: "__DATA__", containerPath: /saafroute-data, readOnly: true }]
+  - role: worker
+    extraMounts: [{ hostPath: "__DATA__", containerPath: /saafroute-data, readOnly: true }]

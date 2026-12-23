@@ -11,8 +11,8 @@ import (
 )
 
 // Costs makes a small, sensible cost file for the test map: start speeds and the published factors by road
-// type. It has no real crash data, because that file's licence is unclear.
-func Costs(t testing.TB, g *graph.Graph, version int64) []byte {
+// type. It has no real crash data, because that file's licence is unclear. `closed` are roads that nobody may use.
+func Costs(t testing.TB, g *graph.Graph, version int64, closed ...int32) []byte {
 	t.Helper()
 	type array struct {
 		Name   string `json:"name"`
@@ -35,6 +35,12 @@ func Costs(t testing.TB, g *graph.Graph, version int64) []byte {
 			add(name+"_"+state, func(r, k int) float64 { return minutes(r, k) * factor[k] })
 		}
 	}
+	listed = append(listed, array{"closed", "u1", g.Roads()})
+	shut := make([]byte, g.Roads())
+	for _, r := range closed {
+		shut[r] = 1
+	}
+	body = append(body, shut...)
 	day := make([]string, 24)
 	for h := range day {
 		day[h] = "usual"

@@ -2,11 +2,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net"
@@ -18,9 +20,25 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Aayush170605/SaafRoute/services/gateway/auth"
 	"github.com/Aayush170605/SaafRoute/services/gateway/limit"
+	"github.com/Aayush170605/SaafRoute/services/shared/telemetry"
 )
+
+var times, _ = otel.Meter("saafroute").Float64Histogram("http.server.request.duration", metric.WithUnit("s"),
+	metric.WithDescription("How long a request took"), metric.WithExplicitBucketBoundaries(telemetry.Seconds...))
+
+// step is one bar in the picture of a request in Grafana.
+func step(ctx context.Context, name string, kind trace.SpanKind) (context.Context, trace.Span) {
+	return otel.Tracer("saafroute").Start(ctx, name, trace.WithSpanKind(kind))
+}
 
 type access int
 
@@ -31,37 +49,44 @@ const (
 )
 
 const (
-	perMinute  = 60 // for each person (start value)
+	PerMinute  = 60 // for each person (start value)
 	biggest    = 16 << 10
 	giveUp     = 10 * time.Second
+	thinking   = 25 * time.Second // a language model needs longer
 	needsEmail = true
 )
 
 // rule is one line of the public API.
 type rule struct {
-	call  string
-	who   access
-	to    *url.URL
-	most  int // allowed each hour, on top of the limit per minute. 0: no extra limit
-	email bool
+	call   string
+	who    access
+	to     *url.URL
+	most   int // allowed each hour, on top of the limit per minute. 0: no extra limit
+	email  bool
+	repeat bool // a POST that changes nothing, so it is safe to send again if a service stops halfway
+	slow   bool // waits for a language model
 }
 
 type Config struct {
-	Recommendation, Environment *url.URL
-	Tokens                      *auth.Checker // nil: signing in is switched off
-	Shared                      limit.Limiter // Redis. nil: count in memory
-	Memory                      *limit.Memory
-	Issuer, Client              string // told to the web page, so it knows where to sign in
-	Web                         string // folder with the finished page. Empty: don't serve it
+	Recommendation, Environment, Agents *url.URL
+	Tokens                              *auth.Checker // nil: signing in is switched off
+	Shared                              limit.Limiter // Redis. nil: count in memory
+	Memory                              *limit.Memory
+	Issuer, Client                      string // told to the web page, so it knows where to sign in
+	Web                                 string // folder with the finished page. Empty: don't serve it
+	PerMinute                           int    // requests each person may make. The load test needs more than a person does
 	// TestInbox is set only when no email can reach a real person: a test program catches them all, and this is its
 	// address. Then an unconfirmed address is safe to "send" to. Empty: email is real, so addresses must be confirmed.
 	TestInbox string
+	// DatabasePage is a ready-made program that shows our tables and can only read them. start.sh sets it on a laptop. nil: there is
+	// no such page. Never set it on a public server.
+	DatabasePage *url.URL
 }
 
 func (c *Config) rules() []rule {
-	r, e := c.Recommendation, c.Environment
+	r, e, a := c.Recommendation, c.Environment, c.Agents
 	return []rule{
-		{call: "POST /api/routes", who: anyone, to: r},
+		{call: "POST /api/routes", who: anyone, to: r, repeat: true},
 		{call: "GET /api/me/preferences", who: member, to: r},
 		{call: "PUT /api/me/preferences", who: member, to: r},
 		{call: "POST /api/me/send-route", who: member, to: r, most: 5, email: needsEmail},
@@ -72,20 +97,28 @@ func (c *Config) rules() []rule {
 		{call: "GET /api/incidents/waiting", who: reviewer, to: e},
 		{call: "POST /api/incidents/{id}/approve", who: reviewer, to: e},
 		{call: "POST /api/incidents/{id}/reject", who: reviewer, to: e},
-		{call: "POST /api/assistant", who: member, to: nil}, // Phase 5
+		{call: "POST /api/incidents/{id}/end", who: reviewer, to: e},
+		// The free plan of the language model allows 100 questions a day for everyone together
+		{call: "POST /api/assistant", who: member, to: a, most: 20, slow: true},
+		{call: "POST /api/notices", who: reviewer, to: a, most: 20},
+		{call: "GET /api/notices", who: reviewer, to: a},
 	}
 }
 
 // Handler builds the whole gateway.
 func (c *Config) Handler() http.Handler {
 	mux := http.NewServeMux()
-	proxies := map[*url.URL]*httputil.ReverseProxy{c.Recommendation: proxy(c.Recommendation), c.Environment: proxy(c.Environment)}
+	proxies := map[*url.URL]*httputil.ReverseProxy{c.Recommendation: proxy(c.Recommendation), c.Environment: proxy(c.Environment), c.Agents: proxy(c.Agents)}
 	for _, r := range c.rules() {
 		mux.Handle(r.call, c.guard(r, proxies[r.to]))
 	}
 	mux.HandleFunc("GET /api/config", c.config)
 	mux.HandleFunc("GET /api/ready", c.ready)
+	mux.HandleFunc("GET /api/alive", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]bool{"alive": true}) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { refuse(w, 404, "There is nothing here.") })
+	if c.DatabasePage != nil {
+		mux.Handle("/database/", tables(c.DatabasePage))
+	}
 	if c.Web != "" {
 		mux.Handle("/", page(c.Web))
 	}
@@ -98,6 +131,7 @@ const (
 	requestKey key = iota
 	userKey
 	emailKey
+	repeatKey
 )
 
 var realID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -105,12 +139,14 @@ var realID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 // guard does the four checks, in this order: token, limit, role, then what this call needs.
 func (c *Config) guard(r rule, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		user, problem := c.user(q)
+		checking, checked := step(q.Context(), "check sign-in", trace.SpanKindInternal)
+		user, problem := c.user(q.WithContext(checking))
+		checked.End()
 		who := "guest:" + address(q)
 		if user != nil {
 			who = "user:" + user.ID
 		}
-		if ok := c.allow(w, q, "minute:"+who, perMinute, time.Minute, false); !ok {
+		if ok := c.allow(w, q, "minute:"+who, c.PerMinute, time.Minute, false); !ok {
 			return
 		}
 		switch {
@@ -146,17 +182,32 @@ func (c *Config) guard(r rule, next http.Handler) http.Handler {
 		if r.most > 0 && !c.allow(w, q, strings.ReplaceAll(r.call, " ", ":")+":"+user.ID, r.most, time.Hour, true) {
 			return
 		}
-		if r.to == nil {
-			refuse(w, 501, "The trip assistant isn't built yet.")
-			return
-		}
 		if user != nil {
 			ctx = context.WithValue(ctx, userKey, user.ID)
 		}
-		ctx, cancel := context.WithTimeout(ctx, giveUp)
+		patience := giveUp
+		if r.slow {
+			patience = thinking
+		}
+		ctx, cancel := context.WithTimeout(ctx, patience)
 		defer cancel()
+		if r.repeat {
+			ctx = context.WithValue(ctx, repeatKey, true)
+		}
+		name := map[*url.URL]string{c.Recommendation: "ask recommendation", c.Environment: "ask environment", c.Agents: "ask agents"}[r.to]
+		ctx, asking := step(ctx, name, trace.SpanKindClient)
+		defer asking.End()
 		q = q.WithContext(ctx)
 		q.Body = http.MaxBytesReader(w, q.Body, biggest)
+		if r.repeat { // keep a copy of the body, or it could be sent only once
+			body, err := io.ReadAll(q.Body)
+			if err != nil {
+				unreadable(w, q, err)
+				return
+			}
+			q.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+			q.Body, _ = q.GetBody()
+		}
 		next.ServeHTTP(w, q)
 	})
 }
@@ -175,9 +226,11 @@ func (c *Config) user(q *http.Request) (*auth.User, error) {
 }
 
 func (c *Config) allow(w http.ResponseWriter, q *http.Request, name string, most int, window time.Duration, strict bool) bool {
+	ctx, counting := step(q.Context(), "count requests", trace.SpanKindInternal)
+	defer counting.End()
 	ok, wait, err := false, time.Duration(0), error(nil)
 	if c.Shared != nil {
-		ok, wait, err = c.Shared.Allow(q.Context(), name, most, window)
+		ok, wait, err = c.Shared.Allow(ctx, name, most, window)
 		if err != nil {
 			slog.Warn("can't count in Redis", "request_id", q.Context().Value(requestKey), "error", err)
 			if strict {
@@ -187,7 +240,7 @@ func (c *Config) allow(w http.ResponseWriter, q *http.Request, name string, most
 		}
 	}
 	if c.Shared == nil || err != nil {
-		ok, wait, _ = c.Memory.Allow(q.Context(), name, most, window)
+		ok, wait, _ = c.Memory.Allow(ctx, name, most, window)
 	}
 	if ok {
 		return true
@@ -202,15 +255,27 @@ func (c *Config) allow(w http.ResponseWriter, q *http.Request, name string, most
 	return false
 }
 
+// Our services keep an unused connection open for 75 seconds. We stop using it after 30, so we never send a request at the
+// moment they hang up. Go keeps only 2 spare connections by default, which would mean a new one for most requests.
+var line = &http.Transport{MaxIdleConnsPerHost: 64, IdleConnTimeout: 30 * time.Second,
+	DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext}
+
 // proxy passes a request to one of our own services. "/api/routes" becomes "/routes".
 func proxy(to *url.URL) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
+		Transport: line,
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.Host = to.Scheme, to.Host, to.Host
 			p.Out.URL.Path, p.Out.URL.RawPath = strings.TrimPrefix(p.In.URL.Path, "/api"), ""
 			// Start with a clean set of headers. So nobody can say "X-User-ID: someone else" from outside, and the
 			// token goes no further than this.
 			p.Out.Header = http.Header{"X-Request-Id": {p.In.Context().Value(requestKey).(string)}, "Accept": {"application/json"}}
+			otel.GetTextMapPropagator().Inject(p.In.Context(), propagation.HeaderCarrier(p.Out.Header))
+			if p.In.Context().Value(repeatKey) != nil {
+				// Go sends a request again by itself if a service hung up before answering, but only if we say it is safe.
+				// The empty list means "yes, but don't really send this header".
+				p.Out.Header["X-Idempotency-Key"] = []string{}
+			}
 			if kind := p.In.Header.Get("Content-Type"); kind != "" {
 				p.Out.Header.Set("Content-Type", kind)
 			}
@@ -225,16 +290,29 @@ func proxy(to *url.URL) *httputil.ReverseProxy {
 			r.Header.Del("Server")
 			return nil
 		},
-		ErrorHandler: func(w http.ResponseWriter, q *http.Request, err error) {
-			var tooBig *http.MaxBytesError
-			if errors.As(err, &tooBig) {
-				refuse(w, 413, "That request is too big.")
-				return
-			}
-			slog.Warn("a service didn't answer", "request_id", q.Context().Value(requestKey), "error", err)
-			refuse(w, 503, "This part of SaafRoute isn't available right now. Try again in a moment.")
-		},
+		ErrorHandler: unreadable,
 	}
+}
+
+// tables passes /database on to the program that shows our tables. That program asks for the admin's name and password, so they
+// go through here unchanged.
+func tables(to *url.URL) http.Handler {
+	next := &httputil.ReverseProxy{Transport: line, Rewrite: func(p *httputil.ProxyRequest) { p.SetURL(to) }, ErrorHandler: unreadable}
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Cache-Control", "no-store") // rows can be personal
+		next.ServeHTTP(w, q)
+	})
+}
+
+// unreadable answers when the request couldn't be read, or the service behind us didn't answer.
+func unreadable(w http.ResponseWriter, q *http.Request, err error) {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		refuse(w, 413, "That request is too big.")
+		return
+	}
+	slog.Warn("no answer", "request_id", q.Context().Value(requestKey), "error", err)
+	refuse(w, 503, "This part of SaafRoute isn't available right now. Try again in a moment.")
 }
 
 func (c *Config) config(w http.ResponseWriter, _ *http.Request) {
@@ -272,21 +350,39 @@ func (c *Config) outer(next http.Handler) http.Handler {
 		"; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		began, id := time.Now(), newID()
+		forAPI := strings.HasPrefix(q.URL.Path, "/api/")
+		quiet := !forAPI || q.URL.Path == "/api/ready" || q.URL.Path == "/api/alive"
+		ctx, seenBy := q.Context(), trace.SpanFromContext(q.Context())
+		if !quiet {
+			ctx, seenBy = step(ctx, q.Method, trace.SpanKindServer)
+			defer seenBy.End()
+			if t := seenBy.SpanContext().TraceID(); t.IsValid() {
+				id = t.String() // one number for both: paste a request's number into Grafana to see its picture
+			}
+		}
 		h := w.Header()
 		h.Set("X-Request-ID", id)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Content-Security-Policy", policy)
-		forAPI := strings.HasPrefix(q.URL.Path, "/api/")
 		if forAPI {
 			h.Set("Cache-Control", "no-store") // answers can be personal
 		}
 		seen := &status{ResponseWriter: w, code: 200}
-		q = q.WithContext(context.WithValue(q.Context(), requestKey, id))
+		q = q.WithContext(context.WithValue(ctx, requestKey, id))
 		next.ServeHTTP(seen, q)
-		if forAPI && q.URL.Path != "/api/ready" { // the path only. The rest can hold places
-			slog.Info("request", "request_id", id, "call", q.Pattern, "status", seen.code, "ms", time.Since(began).Milliseconds())
+		if quiet {
+			return
 		}
+		took := time.Since(began)
+		seenBy.SetName(q.Pattern) // the path only. The rest can hold places
+		facts := []attribute.KeyValue{attribute.String("http.route", q.Pattern), attribute.Int("http.response.status_code", seen.code)}
+		seenBy.SetAttributes(facts...)
+		if seen.code >= 500 {
+			seenBy.SetStatus(codes.Error, "")
+		}
+		times.Record(ctx, took.Seconds(), metric.WithAttributes(facts...))
+		slog.Info("request", "request_id", id, "call", q.Pattern, "status", seen.code, "ms", took.Milliseconds())
 	})
 }
 
@@ -312,7 +408,8 @@ func page(folder string) http.Handler {
 	})
 }
 
-// address is the visitor's own address. Behind another proxy this must come from a header that we trust (Phase 4).
+// address is the visitor's own address. On a laptop everyone is the same visitor, also in Kubernetes. Behind another proxy, on
+// a public server, this must come from a header that only that proxy can set (CP-29).
 func address(q *http.Request) string {
 	host, _, err := net.SplitHostPort(q.RemoteAddr)
 	if err != nil {
